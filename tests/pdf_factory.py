@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pikepdf
@@ -80,3 +81,12 @@ def contains(path: Path, needle: bytes) -> bool:
             elif needle in bytes(repr(obj), "utf-8", "replace"):
                 return True
     return False
+
+
+def assert_viewer_optimized(path: Path) -> None:
+    """Page dictionaries live in compressed object streams, not as plain objects (D-039)."""
+    raw = path.read_bytes()
+    assert b"/ObjStm" in raw
+    assert re.search(rb"/Type\s*/Page\b", raw) is None
+    with pikepdf.open(path) as pdf:
+        assert not pdf.is_linearized

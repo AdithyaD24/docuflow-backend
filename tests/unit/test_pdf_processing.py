@@ -18,13 +18,13 @@ def test_magic_bytes() -> None:
     assert not has_pdf_magic(b"x" * 2000 + b"%PDF-")  # beyond the first KB
 
 
-def test_clean_pdf_is_linearized_and_counted(tmp_path: Path) -> None:
+def test_clean_pdf_is_packed_for_the_viewer_and_counted(tmp_path: Path) -> None:
     out = tmp_path / "out.pdf"
     report = sanitize_pdf(f.text_pdf(tmp_path / "in.pdf", pages=4), out)
     assert report.page_count == 4
     assert report.removed_actions == 0
+    f.assert_viewer_optimized(out)
     with pikepdf.open(out) as pdf:
-        assert pdf.is_linearized
         assert not pdf.is_encrypted
 
 

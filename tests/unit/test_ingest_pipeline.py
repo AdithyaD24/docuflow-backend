@@ -6,7 +6,6 @@ import uuid
 from pathlib import Path
 from typing import cast
 
-import pikepdf
 import pytest
 
 from app.core.config import Settings
@@ -112,8 +111,7 @@ def test_happy_path(world: World) -> None:
     assert version.storage_key == keys.version_key(world.ws, doc.id, 1, job.id)
     stored = world.tmp / "stored.pdf"
     stored.write_bytes(world.storage.objects[version.storage_key])
-    with pikepdf.open(stored) as pdf:
-        assert pdf.is_linearized
+    f.assert_viewer_optimized(stored)
 
     pages = sorted(world.db.all(DocumentPage), key=lambda p: p.page_index)
     assert [p.page_index for p in pages] == [0, 1, 2]

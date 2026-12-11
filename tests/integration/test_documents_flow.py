@@ -171,7 +171,7 @@ async def test_upload_ingest_view_download(world: DocsWorld, db: AsyncSession) -
         pdf = await raw.get(dl.json()["url"])
         assert pdf.status_code == 200
         assert pdf.content.startswith(b"%PDF")
-        assert b"/Linearized" in pdf.content[:2048]
+        assert b"/ObjStm" in pdf.content  # packed for the viewer (D-039)
         assert "attachment" in pdf.headers["content-disposition"]
 
         view = await api.get(f"/api/v1/documents/{doc_id}/view", headers=ada.headers)

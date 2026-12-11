@@ -1,11 +1,12 @@
-"""Validate, sanitize and linearize an uploaded PDF (spec §8, §11). Worker-only.
+"""Validate, sanitize and optimize an uploaded PDF for web viewing (spec §8, §11). Worker-only.
 
 * Rejects non-PDFs (magic bytes), password-protected files and PDF bombs (page/object limits).
 * Strips active content: document/page/annotation JavaScript, Launch/ImportData/RichMedia
   actions, open actions, additional-actions (/AA) and XFA forms. Embedded files are kept but
   flagged.
-* Removes owner-password encryption, repairs what qpdf can, and writes a linearized file so
-  PDF.js can show page 1 from range requests (fast web view).
+* Removes owner-password encryption, repairs what qpdf can, and packs objects into compressed
+  object streams so PDF.js shows page 1 after a few range requests. Measured to beat
+  linearization with PDF.js (DECISIONS D-039).
 """
 
 from __future__ import annotations
@@ -84,7 +85,10 @@ def sanitize_pdf(src: Path, dst: Path, *, limits: SanitizeLimits | None = None) 
         _strip_active_content(pdf, report)
         pdf.save(
             dst,
-            linearize=True,
+            # PDF.js resolves a document only after reading the last page's dictionary, which
+            # walks every page dictionary. Object streams pack them near the start of the file
+            # (a few range requests); linearization scatters them across it (D-039).
+            object_stream_mode=pikepdf.ObjectStreamMode.generate,
             encryption=False,  # drop owner-password restrictions
             compress_streams=True,
             fix_metadata_version=True,

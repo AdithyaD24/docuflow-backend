@@ -191,7 +191,7 @@ otherwise).
   XFA. AcroForm fields are kept for Phase 8.
 - Kept but flagged in the job result: embedded files and file attachments.
 - Owner-password restrictions are dropped; qpdf repairs what it can (reported as `repaired`).
-- Output is linearized (fast web view) for PDF.js range requests.
+- Output is optimized for PDF.js range requests (originally linearized; see D-039).
 
 ### D-025 Thumbnails are 200 px PNG
 PyMuPDF writes PNG natively; WebP would add Pillow to the worker image for a modest size win.
@@ -270,3 +270,21 @@ has the same 5-minute TTL as downloads. PDF.js streams through a custom range tr
 SPA, which asks for a fresh URL and retries when S3 answers 403 because the URL expired. That
 keeps the short TTL without breaking long viewing sessions. Bucket CORS now exposes
 `Content-Range`, `Accept-Ranges` and `Content-Length`.
+
+### D-039 Viewer copies use object streams, not linearization (measured)
+Spec §12 asks for linearized files so page 1 shows fast. Measured with the frontend's viewer E2E
+(500 pages, 5.3 MB, modeled 20 MB/s with 40 ms latency and 6 connections):
+
+| Stored file | Time to first page | Bytes loaded before page 1 |
+|---|---|---|
+| qpdf linearized | 910 ms | 5.29 MB (the whole file) |
+| linearized + object streams | 846 ms | 5.28 MB (the whole file) |
+| object streams, not linearized | 423 ms | 0.29 MB |
+
+The cause is in PDF.js. A document resolves only after `checkLastPage`, which looks up the last
+page's dictionary in the page tree, which reads every page dictionary. Linearization puts each
+page's dictionary in that page's section, so they are spread across the whole file. Object
+streams pack them together near the start. Ingest therefore saves with
+`object_stream_mode=generate` and without linearization. The goal (page 1 fast via range
+requests) wins over the stated means. Tests assert that page dictionaries live in object
+streams.
