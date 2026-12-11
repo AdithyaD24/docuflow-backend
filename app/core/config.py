@@ -9,8 +9,11 @@ from enum import StrEnum
 from functools import lru_cache
 from typing import Annotated, Literal
 
-from pydantic import Field, PostgresDsn, RedisDsn, SecretStr, field_validator
+from pydantic import Field, PostgresDsn, RedisDsn, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+DEFAULT_JWT_SECRET = "change-me-in-env-insecure-local-development-key"  # noqa: S105 — sentinel, rejected outside local/test
+MIN_JWT_SECRET_LENGTH = 32
 
 
 class Environment(StrEnum):
@@ -65,11 +68,18 @@ class Settings(BaseSettings):
     multipart_threshold_bytes: int = 50 * 1024 * 1024  # spec §7: multipart > 50 MB
 
     # ---------------------------------------------------------------- auth
-    jwt_secret: SecretStr = SecretStr("change-me-in-env")
-    jwt_algorithm: Literal["HS256", "RS256"] = "HS256"
+    jwt_secret: SecretStr = SecretStr(DEFAULT_JWT_SECRET)
+    jwt_algorithm: Literal["HS256"] = "HS256"
+    jwt_issuer: str = "docuflow"
+    jwt_audience: str = "docuflow-api"
     access_token_ttl_seconds: int = 15 * 60
     refresh_token_ttl_seconds: int = 14 * 24 * 3600
+    email_verification_ttl_seconds: int = 24 * 3600
+    password_reset_ttl_seconds: int = 30 * 60
     ws_ticket_ttl_seconds: int = 60
+    cookie_secure: bool | None = None  # None → Secure only in staging/production
+    auth_rate_limit_per_minute: int = 5  # spec §11: 5/min/IP on auth endpoints
+    frontend_url: str = "http://localhost:5173"  # links in verification / reset emails
 
     # ---------------------------------------------------------------- ClamAV / email
     clamav_host: str = "localhost"
@@ -99,6 +109,21 @@ class Settings(BaseSettings):
         if isinstance(v, str):
             return [o.strip() for o in v.split(",") if o.strip()]
         return v
+
+    @model_validator(mode="after")
+    def _require_real_secret_when_deployed(self) -> Settings:
+        secret = self.jwt_secret.get_secret_value()
+        if self.is_production and (
+            secret == DEFAULT_JWT_SECRET or len(secret) < MIN_JWT_SECRET_LENGTH
+        ):
+            raise ValueError(
+                f"JWT_SECRET must be set to a random value of >= {MIN_JWT_SECRET_LENGTH} chars"
+            )
+        return self
+
+    @property
+    def secure_cookies(self) -> bool:
+        return self.is_production if self.cookie_secure is None else self.cookie_secure
 
     @property
     def is_production(self) -> bool:

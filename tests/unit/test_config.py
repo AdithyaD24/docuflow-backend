@@ -31,7 +31,7 @@ def test_ai_flag_off_wins() -> None:
     [(Environment.LOCAL, False), (Environment.STAGING, True), (Environment.PRODUCTION, True)],
 )
 def test_is_production(env: Environment, prod: bool) -> None:
-    assert Settings(environment=env).is_production is prod
+    assert Settings(environment=env, jwt_secret=SecretStr("k" * 48)).is_production is prod
 
 
 def test_secrets_not_in_repr() -> None:

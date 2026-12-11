@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
 import pytest
 from alembic import command
@@ -13,15 +12,6 @@ from sqlalchemy import create_engine, inspect, text
 from app.models import Base
 
 pytestmark = pytest.mark.integration
-
-ROOT = Path(__file__).parents[2]
-
-
-@pytest.fixture
-def alembic_cfg() -> Config:
-    cfg = Config(str(ROOT / "alembic.ini"))
-    cfg.set_main_option("sqlalchemy.url", os.environ["TEST_DATABASE_URL"])
-    return cfg
 
 
 def test_upgrade_downgrade_roundtrip(alembic_cfg: Config) -> None:

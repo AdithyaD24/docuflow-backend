@@ -1,5 +1,16 @@
-"""Central authorization policy: `can(user, action, resource)` (spec §11).
+"""Central authorization policy: `can(grants, action)` (spec §11).
 
-Implemented in Phase 1. Every route and WS join must go through it; effective permission is
-max(workspace role mapping, document permission, share link).
+Every route and WS join must go through it. Grants are loaded by `app.permissions.resolver`.
 """
+
+from app.permissions.policy import (
+    Action,
+    DocumentGrants,
+    Grants,
+    Level,
+    WorkspaceGrants,
+    authorize,
+    can,
+)
+
+__all__ = ["Action", "DocumentGrants", "Grants", "Level", "WorkspaceGrants", "authorize", "can"]

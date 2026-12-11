@@ -73,3 +73,80 @@ queue gets its own ECS service (spec §4) so OCR can't starve ingest.
 
 ### D-009 Sentry SDK 3
 SDK 3 removed `send_default_pii`; PII is off by default and we keep it that way.
+
+---
+
+## Phase 1 — Auth & workspaces (2026-12-11)
+
+### D-010 Session model: access JWT in memory, refresh token in an httpOnly cookie
+The access token (15 min, HS256) is returned in the response body and kept in memory by the SPA;
+it's sent as `Authorization: Bearer`. The refresh token is an opaque 256-bit random string stored
+only as SHA-256, set in an `httpOnly; SameSite=Lax` cookie scoped to `/api/v1/auth` (`Secure` in
+staging/prod). Only `/auth/refresh` and `/auth/logout` read the cookie, and both require a
+double-submit CSRF token (`docuflow_csrf` cookie echoed in `X-CSRF-Token`). Bearer-authenticated
+endpoints aren't CSRF-able, so they need no token.
+
+### D-011 Strict refresh rotation; reuse kills the family
+Each refresh revokes the presented token and issues a new one in the same `family_id`. Presenting
+an already-revoked token revokes every token in that family (other devices' families are
+untouched). The revocation is committed *before* the 401 is returned, otherwise the request's
+rollback would undo it. There is deliberately no grace window: the frontend must single-flight
+refreshes across tabs (e.g. a BroadcastChannel lock), or concurrent tabs will trip reuse detection.
+
+### D-012 JWT algorithm pinned to HS256
+The spec allows RS256 or HS256. Only HS256 is implemented (one service verifies its own tokens),
+and decoding pins the algorithm list, so `alg: none`/algorithm-confusion tokens are rejected.
+Staging and production refuse to start with the default or a short (< 32 chars) `JWT_SECRET`.
+RS256 can be added if a separate service ever needs to verify tokens.
+
+### D-013 Stateless email-verification and password-reset tokens
+No table exists for these in §6, so they are purpose-bound JWTs (`typ` claim; a verification
+token cannot be used as a reset token). The verification token carries the email, so it dies if the
+address changes. The reset token carries a fingerprint of the current password hash, so it is
+single-use and dies after any password change. A reset also revokes all refresh tokens and marks
+the email verified. Links put the token in the URL **fragment** so it never reaches server logs.
+
+### D-014 Anti-enumeration where cheap
+Login returns one message for unknown email and wrong password, and runs Argon2 against a dummy
+hash when the user doesn't exist (equal timing). Forgot-password always returns 202.
+`/auth/register` does return 409 for a taken email; hiding it would need an email-only signup
+flow. That's accepted, and the endpoint is rate-limited.
+
+### D-015 Rate limiting
+Redis sliding window (sorted set), 5/min/IP shared across register, login, forgot-password and
+reset-password, with `Retry-After` on 429. It **fails open** if Redis is unreachable (logged), so a
+Redis outage doesn't lock everyone out. Client IP is `request.client.host`; deployed servers must run
+with `--proxy-headers` and `--forwarded-allow-ips` set to the ALB.
+
+### D-016 Permission policy details
+The ladder is viewer < commenter < editor < owner (plus admin for workspace administration).
+Choices the spec leaves open:
+- **Commenters may annotate** (highlights, notes), like comment-mode in Acrobat/Lumin. Viewers may not.
+- Workspace **admins have owner-level rights on every document** in the workspace; editors are
+  editors, viewers are viewers.
+- **Only document owners (and workspace owner/admins) may share or delete**; editors may edit
+  pages, sign and redact.
+- **404 vs 403:** a subject with no access at all gets 404 so existence never leaks (IDOR); a
+  subject who can see the resource but lacks the action gets 403.
+- Workspaces have exactly one owner. Only the owner may add or remove admins, the owner can't be
+  removed or leave, and members can leave on their own. Ownership transfer is out of scope for Phase 1.
+- Adding a workspace member requires an existing account. Email invitations to people without an
+  account arrive with document sharing in Phase 7.
+
+### D-017 Every user gets a personal workspace
+Registration creates "<name>'s workspace" owned by the new user, so uploads always have a home.
+
+### D-018 Emails are lower-cased on write
+`users.email` is CITEXT (case-insensitive lookups), and services also normalize to lower case so
+stored values and outgoing mail are consistent.
+
+### D-019 Testing without a database
+Services depend on repository protocols (`app/repositories/interfaces.py`). Unit tests run the real
+routers and services against in-memory fakes (`tests/fakes.py`), so every auth and permission rule
+is exercised on every run. `tests/integration/` runs the SQL repositories, the grant resolver and
+the full auth flow on real Postgres (CI, or `make test-integration`). Services commit explicitly
+at the end of each mutation instead of relying on the request dependency's teardown.
+
+### D-020 SMTP without TLS/auth for now
+`send_email` uses plain SMTP (Mailpit locally). STARTTLS and credentials for SES are added with the
+notification work in Phase 5.

@@ -14,8 +14,9 @@ Redis 7 · Celery 5 · S3/MinIO · ClamAV · structlog · Sentry
 | Phase | Scope | State |
 |---|---|---|
 | 0 | Foundation: app skeleton, config, logging, errors, health, full data model + migration, Celery queues, storage, compose, CI | ✅ |
-| 1 | Auth & workspaces, permissions engine | next |
-| 2–10 | See spec §16 | — |
+| 1 | Auth (register, login, rotating refresh with reuse detection, email verification, password reset), workspaces + members, permission engine, rate limiting | ✅ |
+| 2 | Upload & document management | next |
+| 3–10 | See spec §16 | — |
 
 ## Processes
 
@@ -73,4 +74,11 @@ tests/integration    real Postgres (TEST_DATABASE_URL)
 | GET | `/health/live` | liveness |
 | GET | `/health/ready` | DB + Redis + S3, 503 if any fail |
 | GET | `/api/v1/meta` | version + feature flags (AI on/off) |
+| POST | `/api/v1/auth/register` · `login` · `refresh` · `logout` | sessions (refresh token in an httpOnly cookie, CSRF double-submit) |
+| POST | `/api/v1/auth/verify-email` · `forgot-password` · `reset-password` | email flows |
+| GET | `/api/v1/users/me` | current user |
+| GET/POST | `/api/v1/workspaces` | list (cursor-paginated) / create |
+| GET | `/api/v1/workspaces/{id}` | workspace + my role |
+| GET/POST | `/api/v1/workspaces/{id}/members` | list / add by email |
+| DELETE | `/api/v1/workspaces/{id}/members/{user_id}` | remove, or leave |
 | GET | `/api/v1/openapi.json` | the contract the frontend generates types from |

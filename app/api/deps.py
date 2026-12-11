@@ -1,0 +1,114 @@
+"""FastAPI dependencies: wiring of sessions → repositories → services, auth, rate limits."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Annotated
+
+from fastapi import Depends, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import Settings, get_settings
+from app.core.errors import RateLimitedError, UnauthorizedError
+from app.core.ratelimit import SlidingWindowRateLimiter
+from app.core.redis import get_redis
+from app.db.session import get_db_session
+from app.models import User
+from app.repositories.sql import (
+    SqlRefreshTokenRepository,
+    SqlUnitOfWork,
+    SqlUserRepository,
+    SqlWorkspaceRepository,
+)
+from app.schemas.pagination import DEFAULT_LIMIT, MAX_LIMIT
+from app.services.auth import AuthService, ClientInfo
+from app.services.mail import CeleryMailer
+from app.services.workspaces import WorkspaceService
+
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+DBSession = Annotated[AsyncSession, Depends(get_db_session)]
+
+
+def get_auth_service(session: DBSession, settings: SettingsDep) -> AuthService:
+    return AuthService(
+        settings=settings,
+        uow=SqlUnitOfWork(session),
+        users=SqlUserRepository(session),
+        refresh_tokens=SqlRefreshTokenRepository(session),
+        workspaces=SqlWorkspaceRepository(session),
+        mailer=CeleryMailer(),
+    )
+
+
+def get_workspace_service(session: DBSession) -> WorkspaceService:
+    return WorkspaceService(
+        uow=SqlUnitOfWork(session),
+        workspaces=SqlWorkspaceRepository(session),
+        users=SqlUserRepository(session),
+    )
+
+
+AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
+WorkspaceServiceDep = Annotated[WorkspaceService, Depends(get_workspace_service)]
+
+_bearer = HTTPBearer(auto_error=False, description="Access token from /auth/login")
+
+
+async def get_current_user(
+    auth: AuthServiceDep,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> User:
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise UnauthorizedError(
+            "Authentication required",
+            code="not_authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return await auth.user_from_access_token(credentials.credentials)
+
+
+CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+def client_info(request: Request) -> ClientInfo:
+    # Behind the ALB, uvicorn/gunicorn run with --proxy-headers + trusted forwarded IPs.
+    return ClientInfo(
+        ip=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+
+
+ClientInfoDep = Annotated[ClientInfo, Depends(client_info)]
+
+
+def get_rate_limiter() -> SlidingWindowRateLimiter:
+    return SlidingWindowRateLimiter(get_redis())
+
+
+def rate_limit(scope: str) -> Callable[..., Awaitable[None]]:
+    """Per-IP limit on a group of endpoints (spec §11: auth 5/min/IP)."""
+
+    async def dependency(
+        request: Request,
+        settings: SettingsDep,
+        limiter: Annotated[SlidingWindowRateLimiter, Depends(get_rate_limiter)],
+    ) -> None:
+        ip = request.client.host if request.client else "unknown"
+        result = await limiter.hit(
+            f"{scope}:{ip}", limit=settings.auth_rate_limit_per_minute, window_seconds=60
+        )
+        if not result.allowed:
+            raise RateLimitedError(
+                "Too many attempts. Try again later.",
+                headers={"Retry-After": str(result.retry_after)},
+            )
+
+    return dependency
+
+
+def pagination_limit(limit: int = DEFAULT_LIMIT) -> int:
+    return max(1, min(limit, MAX_LIMIT))
+
+
+LimitDep = Annotated[int, Depends(pagination_limit)]
