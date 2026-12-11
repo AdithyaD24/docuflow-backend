@@ -90,7 +90,10 @@ jobs:
       - name: Migrations apply cleanly
         run: uv run alembic upgrade head
       - name: Tests
-        run: uv run pytest --cov --cov-report=xml
+        run: uv run pytest --cov --cov-report=xml --junitxml=junit.xml
+      - name: Annotate test failures
+        if: failure()
+        run: python3 scripts/junit_annotations.py junit.xml
       - name: Dependency audit (advisory until Phase 10)
         run: uvx pip-audit --strict --progress-spinner off -r <(uv export --frozen --no-dev --no-hashes) || true
 
