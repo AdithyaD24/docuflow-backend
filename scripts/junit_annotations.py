@@ -8,7 +8,7 @@ Annotations show on the PR/checks page, so failures are readable without opening
 from __future__ import annotations
 
 import sys
-import xml.etree.ElementTree as ET  # noqa: S405 — parsing our own pytest output
+import xml.etree.ElementTree as ET
 
 MAX_ANNOTATIONS = 10  # GitHub shows at most 10 error annotations per step
 MAX_CHARS = 3500
