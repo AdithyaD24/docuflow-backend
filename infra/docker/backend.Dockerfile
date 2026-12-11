@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1.7
+# One image, many processes (api, realtime, worker-*, beat): the command differs per service.
+
+ARG PYTHON_VERSION=3.12
+
+FROM python:${PYTHON_VERSION}-slim-bookworm AS builder
+COPY --from=ghcr.io/astral-sh/uv:0.5 /uv /uvx /bin/
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
+WORKDIR /srv
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-install-project --no-dev
+COPY app ./app
+COPY alembic ./alembic
+COPY alembic.ini README.md ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev
+
+FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
+# PDF tooling for workers (qpdf for linearize/repair). Tesseract/ocrmypdf are added in Phase 8.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends qpdf libpq5 curl \
+    && rm -rf /var/lib/apt/lists/*
+RUN groupadd --system app && useradd --system --gid app --home /srv app
+WORKDIR /srv
+COPY --from=builder --chown=app:app /srv /srv
+ENV PATH="/srv/.venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+USER app
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
+    CMD curl -fsS http://localhost:8000/health/live || exit 1
+CMD ["gunicorn", "app.main:app", "-k", "uvicorn.workers.UvicornWorker", \
+     "--bind", "0.0.0.0:8000", "--workers", "2", "--graceful-timeout", "30", "--access-logfile", "-"]

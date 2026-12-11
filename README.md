@@ -1,0 +1,76 @@
+# DocuFlow — Backend
+
+API, realtime gateway and background workers for **DocuFlow**, a web PDF collaboration platform
+(upload, view, annotate, comment, page operations, sign, search, AI). Full specification:
+[docs/PROJECT_SPEC.md](docs/PROJECT_SPEC.md). Decisions: [docs/DECISIONS.md](docs/DECISIONS.md).
+
+The React SPA lives in the separate **docuflow-frontend** repository.
+
+**Stack:** Python 3.12 · FastAPI · SQLAlchemy 2 (async) + Alembic · PostgreSQL 16 (pgvector, pg_trgm) ·
+Redis 7 · Celery 5 · S3/MinIO · ClamAV · structlog · Sentry
+
+## Status
+
+| Phase | Scope | State |
+|---|---|---|
+| 0 | Foundation: app skeleton, config, logging, errors, health, full data model + migration, Celery queues, storage, compose, CI | ✅ |
+| 1 | Auth & workspaces, permissions engine | next |
+| 2–10 | See spec §16 | — |
+
+## Processes
+
+| Process | Command | Port |
+|---|---|---|
+| api | `gunicorn app.main:app -k uvicorn.workers.UvicornWorker` | 8000 |
+| realtime | `uvicorn app.realtime.main:app` | 8001 |
+| worker | `celery -A app.worker worker -Q <ingest\|pdf_ops\|ocr\|ai\|default>` | — |
+| beat | `celery -A app.worker beat` | — |
+
+## Quick start
+
+```bash
+# Full stack (requires Docker)
+make dev                 # postgres, redis, minio, clamav, mailpit, migrate, api, realtime, worker, beat
+open http://localhost:8000/docs
+curl localhost:8000/health/ready
+
+# Host-only development
+make install             # uv sync + pre-commit hooks
+make check               # ruff + mypy --strict + pytest
+make test-integration    # migration round-trip against compose Postgres
+```
+
+Copy `.env.example` to `.env`; every setting is documented there.
+
+## Layout
+
+```
+app/
+  main.py            FastAPI factory (REST API)
+  core/              config, logging, errors (RFC 7807), middleware, redis, observability
+  db/                declarative base, mixins, UUIDv7, sessions (async API / sync workers)
+  models/            SQLAlchemy models for every table in spec §6
+  schemas/           Pydantic request/response models
+  api/               health probes + /api/v1 routers
+  services/          business logic (no FastAPI imports)
+  repositories/      DB access
+  permissions/       can(user, action, resource) policy engine
+  storage/           S3 client, presigned URLs, key builders
+  pdf/               PyMuPDF/pikepdf wrappers (worker-only)
+  ai/                provider protocol, chunking, RAG, prompts
+  realtime/          WebSocket gateway (separate process)
+  worker/            Celery app + one task module per queue
+alembic/             migrations
+infra/               Dockerfile, Postgres/MinIO init
+tests/unit           fast, no services
+tests/integration    real Postgres (TEST_DATABASE_URL)
+```
+
+## Endpoints so far
+
+| Method | Path | |
+|---|---|---|
+| GET | `/health/live` | liveness |
+| GET | `/health/ready` | DB + Redis + S3, 503 if any fail |
+| GET | `/api/v1/meta` | version + feature flags (AI on/off) |
+| GET | `/api/v1/openapi.json` | the contract the frontend generates types from |

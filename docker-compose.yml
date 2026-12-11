@@ -1,0 +1,134 @@
+# Local development stack for the DocuFlow backend (spec §15).
+# The frontend lives in its own repository (docuflow-frontend) and talks to http://localhost:8000.
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: infra/docker/backend.Dockerfile
+  image: docuflow-backend:dev
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+psycopg://docuflow:docuflow@postgres:5432/docuflow
+    REDIS_URL: redis://redis:6379/0
+    CELERY_BROKER_URL: redis://redis:6379/1
+    CELERY_RESULT_BACKEND: redis://redis:6379/2
+    S3_ENDPOINT_URL: http://minio:9000
+    S3_PUBLIC_ENDPOINT_URL: http://localhost:9000
+    CLAMAV_HOST: clamav
+    SMTP_HOST: mailpit
+  volumes:
+    - ./app:/srv/app
+    - ./alembic:/srv/alembic
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    minio-init: { condition: service_completed_successfully }
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: docuflow
+      POSTGRES_PASSWORD: docuflow
+      POSTGRES_DB: docuflow
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U docuflow -d docuflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["6379:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  minio:
+    image: minio/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+      MINIO_API_CORS_ALLOW_ORIGIN: http://localhost:5173
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [miniodata:/data]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio: { condition: service_healthy }
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+      S3_BUCKET: docuflow-docs
+    volumes: [./infra/minio/init.sh:/init.sh:ro]
+    entrypoint: ["/bin/sh", "/init.sh"]
+
+  clamav:
+    image: clamav/clamav:stable
+    ports: ["3310:3310"]
+    volumes: [clamavdb:/var/lib/clamav]
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["1025:1025", "8025:8025"]
+
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+
+  api:
+    <<: *backend
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    ports: ["8000:8000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  realtime:
+    <<: *backend
+    command: ["uvicorn", "app.realtime.main:app", "--host", "0.0.0.0", "--port", "8001", "--reload"]
+    ports: ["8001:8001"]
+    depends_on:
+      redis: { condition: service_healthy }
+
+  worker:
+    <<: *backend
+    # Locally one worker consumes every queue; prod runs one service per queue (spec §4).
+    command: ["celery", "-A", "app.worker", "worker", "-Q", "ingest,pdf_ops,ocr,ai,default",
+              "--loglevel", "INFO", "--concurrency", "2"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  beat:
+    <<: *backend
+    command: ["celery", "-A", "app.worker", "beat", "--loglevel", "INFO",
+              "--schedule", "/tmp/celerybeat-schedule"]
+    depends_on:
+      redis: { condition: service_healthy }
+
+  flower:
+    <<: *backend
+    profiles: ["tools"]
+    command: ["celery", "-A", "app.worker", "flower", "--port=5555"]
+    ports: ["5555:5555"]
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
+  clamavdb:
