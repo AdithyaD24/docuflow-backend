@@ -255,3 +255,9 @@ A server-side `onupdate=now()` expires `updated_at` after every UPDATE. Reading 
 under asyncio. CI caught this on rename and restore. `created_at`/`updated_at` now use Python
 `default`/`onupdate` (UTC), so the ORM always knows them; the `server_default now()` columns stay
 for raw SQL, so the schema is unchanged. A unit test guards the convention.
+
+### D-037 Image scan: patch OS packages, report findings as annotations
+The `python:3.12-slim-bookworm` base image lags behind Debian security updates, so the CI Trivy
+scan (CRITICAL/HIGH, fixable only) failed. The runtime stage now runs `apt-get upgrade`. Trivy
+writes JSON, and `scripts/trivy_annotations.py` turns findings into check annotations and still
+fails the job, so findings can be read without log access. The scan stays blocking.

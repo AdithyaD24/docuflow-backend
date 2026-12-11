@@ -117,4 +117,8 @@ jobs:
           image-ref: docuflow-backend:ci
           severity: CRITICAL,HIGH
           ignore-unfixed: true
-          exit-code: "1"
+          format: json
+          output: trivy.json
+          exit-code: "0"
+      - name: Fail on fixable CRITICAL/HIGH findings (as annotations)
+        run: python3 scripts/trivy_annotations.py trivy.json

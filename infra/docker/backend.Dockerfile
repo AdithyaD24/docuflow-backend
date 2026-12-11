@@ -18,8 +18,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
 # pikepdf (bundles qpdf), PyMuPDF and psycopg[binary] ship their native libraries in their
-# wheels. curl is only for the HEALTHCHECK. Tesseract/ocrmypdf are added in Phase 8.
+# wheels. `apt-get upgrade` pulls Debian security fixes newer than the base image (D-037).
+# curl is only for the HEALTHCHECK. Tesseract/ocrmypdf are added in Phase 8.
 RUN apt-get update \
+    && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system app && useradd --system --gid app --home /srv app
