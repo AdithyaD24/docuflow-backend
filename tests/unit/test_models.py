@@ -83,3 +83,13 @@ def test_migration_covers_every_table() -> None:
     src = "\n".join(p.read_text() for p in versions.glob("*.py"))
     for table in SPEC_TABLES:
         assert f'"{table}"' in src, table
+
+
+def test_timestamps_are_known_to_the_orm_after_writes() -> None:
+    """Guard against server-side onupdate, which breaks async attribute access."""
+    for name, table in Base.metadata.tables.items():
+        for col in ("created_at", "updated_at"):
+            c = table.c[col]
+            assert c.default is not None and c.default.is_callable, f"{name}.{col}"
+        assert table.c.updated_at.onupdate is not None, name
+        assert table.c.updated_at.onupdate.is_callable, name

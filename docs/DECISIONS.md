@@ -248,3 +248,10 @@ S3-compatible drop-in on the same port. Nothing in the app is vendor-specific: i
 via boto3, and production uses AWS S3. Bucket creation moved from the `minio/mc` image to
 `python -m app.storage.bootstrap`, run by the compose `migrate` service and in CI. It also sets
 bucket CORS (exposing `ETag`) where the server supports it.
+
+### D-036 Timestamps are set in Python (plus database defaults)
+A server-side `onupdate=now()` expires `updated_at` after every UPDATE. Reading it afterwards
+(e.g. to serialize the response) then triggers a lazy load, which raises `MissingGreenlet`
+under asyncio. CI caught this on rename and restore. `created_at`/`updated_at` now use Python
+`default`/`onupdate` (UTC), so the ORM always knows them; the `server_default now()` columns stay
+for raw SQL, so the schema is unchanged. A unit test guards the convention.
