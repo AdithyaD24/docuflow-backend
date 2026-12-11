@@ -7,7 +7,7 @@ API, realtime gateway and background workers for **DocuFlow**, a web PDF collabo
 The React SPA lives in the separate **docuflow-frontend** repository.
 
 **Stack:** Python 3.12 · FastAPI · SQLAlchemy 2 (async) + Alembic · PostgreSQL 16 (pgvector, pg_trgm) ·
-Redis 7 · Celery 5 · S3/MinIO · ClamAV · PyMuPDF · pikepdf/qpdf · structlog · Sentry
+Redis 7 · Celery 5 · S3 (RustFS locally) · ClamAV · PyMuPDF · pikepdf/qpdf · structlog · Sentry
 
 ## Status
 
@@ -32,7 +32,7 @@ Redis 7 · Celery 5 · S3/MinIO · ClamAV · PyMuPDF · pikepdf/qpdf · structlo
 
 ```bash
 # Full stack (requires Docker)
-make dev                 # postgres, redis, minio, clamav, mailpit, migrate, api, realtime, worker, beat
+make dev                 # postgres, redis, s3 (RustFS), clamav, mailpit, migrate, api, realtime, worker, beat
 open http://localhost:8000/docs
 curl localhost:8000/health/ready
 

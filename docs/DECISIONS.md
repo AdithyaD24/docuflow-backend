@@ -240,3 +240,11 @@ The OCR job that makes such documents searchable belongs to Phase 8.
 ### D-034 Licensing note
 PyMuPDF is AGPL-3.0 (or commercial). That's fine for a portfolio or open-source project; a closed
 commercial deployment needs an Artifex licence or a swap to pdfium/pypdfium2 for rendering.
+
+### D-035 RustFS replaces MinIO for local dev and CI
+MinIO stopped publishing community container images in 2025 (`minio/minio` is gone from Docker
+Hub), which broke the first Phase 2 CI run. RustFS (`rustfs/rustfs`, pinned) is an
+S3-compatible drop-in on the same port. Nothing in the app is vendor-specific: it speaks plain S3
+via boto3, and production uses AWS S3. Bucket creation moved from the `minio/mc` image to
+`python -m app.storage.bootstrap`, run by the compose `migrate` service and in CI. It also sets
+bucket CORS (exposing `ETag`) where the server supports it.

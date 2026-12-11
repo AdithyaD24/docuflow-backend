@@ -61,15 +61,17 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --frozen
-      - name: Start MinIO and ClamAV
+      # MinIO no longer publishes images; RustFS is an S3-compatible drop-in (DECISIONS D-035).
+      - name: Start S3 (RustFS) and ClamAV
         run: |
-          docker run -d --name minio -p 9000:9000 \
-            -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
-            minio/minio:latest server /data
+          docker run -d --name s3 -p 9000:9000 \
+            -e RUSTFS_ACCESS_KEY=minioadmin -e RUSTFS_SECRET_KEY=minioadmin \
+            rustfs/rustfs:1.0.7
           docker run -d --name clamav -p 3310:3310 clamav/clamav:stable
-      - name: Wait for MinIO and clamd (virus DB load takes a while)
+      - name: Create bucket
+        run: uv run python -m app.storage.bootstrap
+      - name: Wait for clamd (virus DB load takes a while)
         run: |
-          for i in $(seq 1 60); do curl -fs localhost:9000/minio/health/live && break; sleep 2; done
           python3 - <<'PY'
           import socket, time
           deadline = time.time() + 600

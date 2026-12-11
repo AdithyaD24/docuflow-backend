@@ -20,7 +20,7 @@ from app.core.config import Settings, get_settings
 from app.db.uuid7 import uuid7
 from app.models import ActivityLog, Document, DocumentPermission, Notification
 from app.models.enums import DocumentRole
-from app.storage import s3
+from app.storage.bootstrap import ensure_bucket
 from app.worker import maintenance
 from app.worker.pipelines.ingest import IngestRun
 from app.worker.tasks.ingest import default_deps
@@ -119,10 +119,7 @@ class DocsWorld:
 
 @pytest.fixture(scope="session")
 def bucket() -> None:
-    client, name = s3.get_s3_client(), get_settings().s3_bucket
-    existing = {b["Name"] for b in client.list_buckets().get("Buckets", [])}
-    if name not in existing:
-        client.create_bucket(Bucket=name)
+    ensure_bucket(attempts=5)
 
 
 @pytest.fixture

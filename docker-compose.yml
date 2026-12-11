@@ -12,7 +12,7 @@ x-backend: &backend
     REDIS_URL: redis://redis:6379/0
     CELERY_BROKER_URL: redis://redis:6379/1
     CELERY_RESULT_BACKEND: redis://redis:6379/2
-    S3_ENDPOINT_URL: http://minio:9000
+    S3_ENDPOINT_URL: http://s3:9000
     S3_PUBLIC_ENDPOINT_URL: http://localhost:9000
     CLAMAV_HOST: clamav
     SMTP_HOST: mailpit
@@ -22,7 +22,7 @@ x-backend: &backend
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }
-    minio-init: { condition: service_completed_successfully }
+    s3: { condition: service_started }
 
 services:
   postgres:
@@ -52,31 +52,14 @@ services:
       timeout: 3s
       retries: 20
 
-  minio:
-    image: minio/minio:latest
-    command: ["server", "/data", "--console-address", ":9001"]
+  # S3-compatible object store. MinIO stopped publishing images in 2025; RustFS is a drop-in.
+  s3:
+    image: rustfs/rustfs:1.0.7
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
-      MINIO_API_CORS_ALLOW_ORIGIN: http://localhost:5173
-    ports: ["9000:9000", "9001:9001"]
-    volumes: [miniodata:/data]
-    healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
-  minio-init:
-    image: minio/mc:latest
-    depends_on:
-      minio: { condition: service_healthy }
-    environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
-      S3_BUCKET: docuflow-docs
-    volumes: [./infra/minio/init.sh:/init.sh:ro]
-    entrypoint: ["/bin/sh", "/init.sh"]
+      RUSTFS_ACCESS_KEY: minioadmin
+      RUSTFS_SECRET_KEY: minioadmin
+    ports: ["9000:9000", "9001:9001"]  # S3 API, web console
+    volumes: [s3data:/data]
 
   clamav:
     image: clamav/clamav:stable
@@ -89,7 +72,8 @@ services:
 
   migrate:
     <<: *backend
-    command: ["alembic", "upgrade", "head"]
+    # Schema migrations, then make sure the bucket exists (with CORS for browser uploads).
+    command: ["sh", "-c", "alembic upgrade head && python -m app.storage.bootstrap"]
     restart: "no"
 
   api:
@@ -130,5 +114,5 @@ services:
 volumes:
   pgdata:
   redisdata:
-  miniodata:
+  s3data:
   clamavdb:

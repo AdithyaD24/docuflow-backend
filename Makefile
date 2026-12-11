@@ -13,12 +13,12 @@ install: ## Install deps + pre-commit hooks
 	uv sync
 	$(UV) pre-commit install
 
-dev: ## Start the full backend stack (postgres, redis, minio, clamav, mailpit, api, realtime, worker, beat)
+dev: ## Start the full backend stack (postgres, redis, s3, clamav, mailpit, api, realtime, worker, beat)
 	@test -f .env || cp .env.example .env
 	$(COMPOSE) up -d --build
 	@echo "API      http://localhost:8000/docs"
 	@echo "Ready    http://localhost:8000/health/ready"
-	@echo "MinIO    http://localhost:9001   Mailpit http://localhost:8025"
+	@echo "S3 console http://localhost:9001   Mailpit http://localhost:8025"
 
 down: ## Stop the stack
 	$(COMPOSE) down
