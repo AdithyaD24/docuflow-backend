@@ -74,6 +74,26 @@ class PreconditionFailedError(AppError):
     )
 
 
+class PreconditionRequiredError(AppError):
+    status, code, title = (
+        HTTPStatus.PRECONDITION_REQUIRED,
+        "precondition_required",
+        "Precondition Required",
+    )
+
+
+class UnsupportedMediaTypeError(AppError):
+    status, code, title = (
+        HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+        "unsupported_media_type",
+        "Unsupported Media Type",
+    )
+
+
+class NotImplementedYetError(AppError):
+    status, code, title = HTTPStatus.NOT_IMPLEMENTED, "not_implemented", "Not Implemented"
+
+
 class PayloadTooLargeError(AppError):
     status, code, title = HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "payload_too_large", "Too Large"
 

@@ -17,9 +17,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
 
 FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
-# PDF tooling for workers (qpdf for linearize/repair). Tesseract/ocrmypdf are added in Phase 8.
+# pikepdf (bundles qpdf), PyMuPDF and psycopg[binary] ship their native libraries in their
+# wheels. curl is only for the HEALTHCHECK. Tesseract/ocrmypdf are added in Phase 8.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends qpdf libpq5 curl \
+    && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system app && useradd --system --gid app --home /srv app
 WORKDIR /srv

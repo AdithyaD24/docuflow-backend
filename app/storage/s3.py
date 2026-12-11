@@ -17,6 +17,7 @@ from app.core.config import Settings, get_settings
 
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
+    from mypy_boto3_s3.type_defs import ObjectIdentifierTypeDef
 
 PDF_CONTENT_TYPE = "application/pdf"
 
@@ -89,3 +90,95 @@ def content_disposition(filename: str) -> str:
 def check_bucket() -> None:
     """Raises if the bucket is unreachable. Used by /health/ready."""
     get_s3_client().head_bucket(Bucket=get_settings().s3_bucket)
+
+
+# ---------------------------------------------------------------- uploads (API side)
+
+
+def presign_upload_part(key: str, upload_id: str, part_number: int, *, ttl: int) -> str:
+    return get_presign_client().generate_presigned_url(
+        "upload_part",
+        Params={
+            "Bucket": get_settings().s3_bucket,
+            "Key": key,
+            "UploadId": upload_id,
+            "PartNumber": part_number,
+        },
+        ExpiresIn=ttl,
+    )
+
+
+def create_multipart_upload(key: str, *, content_type: str = PDF_CONTENT_TYPE) -> str:
+    resp = get_s3_client().create_multipart_upload(
+        Bucket=get_settings().s3_bucket, Key=key, ContentType=content_type
+    )
+    return resp["UploadId"]
+
+
+def complete_multipart_upload(key: str, upload_id: str, parts: list[tuple[int, str]]) -> None:
+    get_s3_client().complete_multipart_upload(
+        Bucket=get_settings().s3_bucket,
+        Key=key,
+        UploadId=upload_id,
+        MultipartUpload={"Parts": [{"PartNumber": n, "ETag": etag} for n, etag in sorted(parts)]},
+    )
+
+
+def abort_multipart_uploads(key: str) -> int:
+    """Abort every unfinished multipart upload for `key` (orphan cleanup)."""
+    client, bucket = get_s3_client(), get_settings().s3_bucket
+    resp = client.list_multipart_uploads(Bucket=bucket, Prefix=key)
+    uploads = [u for u in resp.get("Uploads", []) if u.get("Key") == key]
+    for u in uploads:
+        client.abort_multipart_upload(Bucket=bucket, Key=key, UploadId=u["UploadId"])
+    return len(uploads)
+
+
+def object_size(key: str) -> int | None:
+    """Size in bytes, or None if the object doesn't exist."""
+    from botocore.exceptions import ClientError  # noqa: PLC0415
+
+    try:
+        head = get_s3_client().head_object(Bucket=get_settings().s3_bucket, Key=key)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") in {"404", "NoSuchKey", "NotFound"}:
+            return None
+        raise
+    return int(head["ContentLength"])
+
+
+# ---------------------------------------------------------------- workers (streaming)
+
+
+def download_file(key: str, dest: str) -> None:
+    get_s3_client().download_file(get_settings().s3_bucket, key, dest)
+
+
+def upload_file(src: str, key: str, *, content_type: str = PDF_CONTENT_TYPE) -> None:
+    get_s3_client().upload_file(
+        src, get_settings().s3_bucket, key, ExtraArgs={"ContentType": content_type}
+    )
+
+
+def put_bytes(key: str, data: bytes, *, content_type: str) -> None:
+    get_s3_client().put_object(
+        Bucket=get_settings().s3_bucket, Key=key, Body=data, ContentType=content_type
+    )
+
+
+def delete_object(key: str) -> None:
+    get_s3_client().delete_object(Bucket=get_settings().s3_bucket, Key=key)
+
+
+def delete_prefix(prefix: str) -> int:
+    client, bucket = get_s3_client(), get_settings().s3_bucket
+    deleted = 0
+    paginator = client.get_paginator("list_objects_v2")
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        objects: list[ObjectIdentifierTypeDef] = [
+            {"Key": o["Key"]} for o in page.get("Contents", [])
+        ]
+        if objects:
+            client.delete_objects(Bucket=bucket, Delete={"Objects": objects, "Quiet": True})
+            deleted += len(objects)
+    return deleted

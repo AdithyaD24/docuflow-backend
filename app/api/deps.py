@@ -15,6 +15,7 @@ from app.core.ratelimit import SlidingWindowRateLimiter
 from app.core.redis import get_redis
 from app.db.session import get_db_session
 from app.models import User
+from app.repositories.documents import DocumentRepository
 from app.repositories.sql import (
     SqlRefreshTokenRepository,
     SqlUnitOfWork,
@@ -23,6 +24,10 @@ from app.repositories.sql import (
 )
 from app.schemas.pagination import DEFAULT_LIMIT, MAX_LIMIT
 from app.services.auth import AuthService, ClientInfo
+from app.services.documents import DocumentService
+from app.services.folders import FolderService
+from app.services.gateways import CeleryJobDispatcher, JobDispatcher, S3UploadStorage, UploadStorage
+from app.services.jobs import JobService
 from app.services.mail import CeleryMailer
 from app.services.workspaces import WorkspaceService
 
@@ -49,7 +54,45 @@ def get_workspace_service(session: DBSession) -> WorkspaceService:
     )
 
 
+def get_upload_storage() -> UploadStorage:
+    return S3UploadStorage()
+
+
+def get_dispatcher() -> JobDispatcher:
+    return CeleryJobDispatcher()
+
+
+def get_document_service(
+    session: DBSession,
+    settings: SettingsDep,
+    storage: Annotated[UploadStorage, Depends(get_upload_storage)],
+    dispatcher: Annotated[JobDispatcher, Depends(get_dispatcher)],
+) -> DocumentService:
+    return DocumentService(
+        settings=settings,
+        repo=DocumentRepository(session),
+        uow=SqlUnitOfWork(session),
+        storage=storage,
+        dispatcher=dispatcher,
+    )
+
+
+def get_folder_service(session: DBSession) -> FolderService:
+    return FolderService(repo=DocumentRepository(session), uow=SqlUnitOfWork(session))
+
+
+def get_job_service(
+    session: DBSession, dispatcher: Annotated[JobDispatcher, Depends(get_dispatcher)]
+) -> JobService:
+    return JobService(
+        repo=DocumentRepository(session), uow=SqlUnitOfWork(session), dispatcher=dispatcher
+    )
+
+
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
+DocumentServiceDep = Annotated[DocumentService, Depends(get_document_service)]
+FolderServiceDep = Annotated[FolderService, Depends(get_folder_service)]
+JobServiceDep = Annotated[JobService, Depends(get_job_service)]
 WorkspaceServiceDep = Annotated[WorkspaceService, Depends(get_workspace_service)]
 
 _bearer = HTTPBearer(auto_error=False, description="Access token from /auth/login")

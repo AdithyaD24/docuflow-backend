@@ -150,3 +150,93 @@ at the end of each mutation instead of relying on the request dependency's teard
 ### D-020 SMTP without TLS/auth for now
 `send_email` uses plain SMTP (Mailpit locally). STARTTLS and credentials for SES are added with the
 notification work in Phase 5.
+
+---
+
+## Phase 2 — Upload & document management (2026-12-11)
+
+### D-021 Upload protocol
+`POST /documents/uploads` creates the document in `uploading` and returns either one presigned
+PUT (≤ 50 MB) or a multipart plan (part size ≥ 16 MB, within S3's 5 MB minimum and 10 000-part
+cap). The client declares the exact size up front; `complete` checks the stored object's size
+matches (else 400, object deleted, document failed), and the worker checks it again against
+`UPLOAD_MAX_BYTES` before downloading. Presigned PUT can't enforce a size cap by itself, so these
+two checks are the enforcement. The landing key is deterministic
+(`ws/{ws}/uploads/{doc}/original.pdf`), so `complete` needs no stored state. Upload URLs live for
+1 h (slow links); download URLs for 5 min (spec §11).
+**Bucket CORS** (S3 in prod) must allow PUT from the SPA origin and **expose the `ETag` header**:
+the browser needs it to complete multipart uploads.
+
+### D-022 Ingest is one task with checkpoints, not a Celery chain
+The spec sketches a chain. A single `ingest_document(job_id)` task running the steps in order with
+progress checkpoints is simpler to make idempotent, cancel and report on: one job row, one retry
+policy, no partial chain states. The file-level work (`pipelines/processing.py`) is pure;
+orchestration (`pipelines/ingest.py`) writes version 1, pages and "ready" in **one transaction**,
+and object keys are pinned to the job id, so a retry overwrites its own partial uploads. Transient
+errors (S3 5xx, DB failover, clamd down) retry with exponential backoff up to 5 times; anything
+else fails the job with a user-facing code.
+
+### D-023 Scan before parsing, whatever the file type
+ClamAV runs on the raw bytes **before** the `%PDF-` magic check and before any PDF library
+touches them. A renamed executable is quarantined as malware rather than merely rejected as "not
+a PDF", and the spec's EICAR acceptance test exercises the scanner. A unit test caught the
+original ordering. `CLAMAV_ENABLED=false` is allowed only in local/test (startup refuses it
+otherwise).
+
+### D-024 Sanitization specifics
+- Rejected: user-password-encrypted PDFs (`encrypted`), non-PDFs (`not_a_pdf`), unrepairable
+  files (`corrupt`), more than `PDF_MAX_PAGES` (5 000) pages or `PDF_MAX_OBJECTS` objects (bomb guard).
+- Removed: open actions, document/page/annotation `/AA`, JavaScript name tree, any action of type
+  JavaScript/Launch/ImportData/RichMediaExecute/Rendition/GoToE (including `/Next` chains), and
+  XFA. AcroForm fields are kept for Phase 8.
+- Kept but flagged in the job result: embedded files and file attachments.
+- Owner-password restrictions are dropped; qpdf repairs what it can (reported as `repaired`).
+- Output is linearized (fast web view) for PDF.js range requests.
+
+### D-025 Thumbnails are 200 px PNG
+PyMuPDF writes PNG natively; WebP would add Pillow to the worker image for a modest size win.
+Rendered at the displayed (rotated) orientation, page 1 first.
+
+### D-026 Quarantined uploads
+The raw object stays under `uploads/` (never served: there's no version to download) for forensic
+review, and the owner gets a `document.quarantined` notification. Trashing the document then
+purges it with everything else.
+
+### D-027 Downloads return JSON; thumbnails redirect
+The SPA authenticates with a Bearer header, which browsers don't send on redirects to S3, so
+`GET /documents/{id}/download` returns `{url, file_name, expires_in}`. Every download is written to
+`activity_logs`. Document detail embeds a presigned thumbnail URL per page, so the page sidebar
+needs no extra round trips; `GET …/pages/{n}/thumbnail` (307) exists for single images.
+`flatten=true` returns 501 until the export job in Phase 6.
+
+### D-028 Page numbering
+URLs use 1-based page numbers (`/pages/{n}`), matching how users and range strings ("1-3") count.
+Payloads use 0-based `page_index`, matching the database and PDF.js.
+
+### D-029 Optimistic concurrency
+`PATCH /documents/{id}` requires `If-Match` with the ETag (`"<lock_version>"`): missing → **428**,
+stale → **412**. `lock_version` is SQLAlchemy's version column, so a concurrent write the check
+didn't see still fails at the database.
+
+### D-030 Folder rules
+Names are unique among live siblings (case-sensitive). Moves are checked for cycles with a
+recursive CTE. A folder must be empty to delete (409 `folder_not_empty`), which avoids a recursive
+trash with unclear restore semantics. Restoring a document whose folder is gone puts it at the
+workspace root.
+
+### D-031 Realtime events are best-effort
+Workers publish `job.progress`, `job.completed`, `job.failed`, `document.ready` and
+`notification.new` to `job:{id}`, `doc:{id}` and `user:{id}`. Publishing never fails a job; the
+database stays the source of truth and clients resync on reconnect (Phase 5 gateway).
+
+### D-032 Workers only for PDF libraries
+The API enqueues tasks by name (`send_task`), so the API process never imports PyMuPDF/pikepdf. A
+test imports `app.main` in a fresh interpreter and asserts neither library is loaded.
+
+### D-033 OCR is deferred to Phase 8
+Ingest marks `is_scanned` when the average extractable text is under 25 characters per page.
+The OCR job that makes such documents searchable belongs to Phase 8.
+
+### D-034 Licensing note
+PyMuPDF is AGPL-3.0 (or commercial). That's fine for a portfolio or open-source project; a closed
+commercial deployment needs an Artifex licence or a swap to pdfium/pypdfium2 for rendering.

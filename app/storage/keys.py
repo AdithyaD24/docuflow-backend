@@ -12,20 +12,35 @@ def _ws(workspace_id: uuid.UUID) -> str:
 
 
 def upload_key(workspace_id: uuid.UUID, document_id: uuid.UUID) -> str:
-    """Landing key for a raw upload, before ingest produces version 1."""
-    return f"{_ws(workspace_id)}/uploads/{document_id}/{uuid7()}.pdf"
+    """Landing key for the raw upload. Deterministic, so `complete` needs no stored state;
+    deleted once ingest has produced version 1."""
+    return f"{_ws(workspace_id)}/uploads/{document_id}/original.pdf"
 
 
-def version_key(workspace_id: uuid.UUID, document_id: uuid.UUID, version_number: int) -> str:
+def document_prefix(workspace_id: uuid.UUID, document_id: uuid.UUID) -> str:
+    """Everything stored for a document (versions, thumbnails). Used by hard delete."""
+    return f"{_ws(workspace_id)}/docs/{document_id}/"
+
+
+def version_key(
+    workspace_id: uuid.UUID,
+    document_id: uuid.UUID,
+    version_number: int,
+    object_id: uuid.UUID | None = None,
+) -> str:
+    """`object_id` makes the key deterministic (e.g. the job id), so a retried job overwrites
+    its own partial upload instead of leaving orphans."""
     if version_number < 1:
         raise ValueError("version_number must be >= 1")
-    return f"{_ws(workspace_id)}/docs/{document_id}/v/{version_number}/{uuid7()}.pdf"
+    return (
+        f"{document_prefix(workspace_id, document_id)}v/{version_number}/{object_id or uuid7()}.pdf"
+    )
 
 
 def thumbnail_key(
     workspace_id: uuid.UUID, document_id: uuid.UUID, version_number: int, page_index: int
 ) -> str:
-    return f"{_ws(workspace_id)}/docs/{document_id}/v/{version_number}/thumbs/{page_index}.webp"
+    return f"{document_prefix(workspace_id, document_id)}v/{version_number}/thumbs/{page_index}.png"
 
 
 def export_key(workspace_id: uuid.UUID, document_id: uuid.UUID, job_id: uuid.UUID) -> str:

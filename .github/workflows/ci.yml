@@ -51,12 +51,40 @@ jobs:
       DATABASE_URL: postgresql+psycopg://docuflow:docuflow@localhost:5432/docuflow_test
       TEST_DATABASE_URL: postgresql+psycopg://docuflow:docuflow@localhost:5432/docuflow_test
       REDIS_URL: redis://localhost:6379/0
+      S3_ENDPOINT_URL: http://localhost:9000
+      S3_PUBLIC_ENDPOINT_URL: http://localhost:9000
+      CLAMAV_HOST: localhost
+      CLAMAV_ENABLED: "true"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
       - run: uv sync --frozen
+      - name: Start MinIO and ClamAV
+        run: |
+          docker run -d --name minio -p 9000:9000 \
+            -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin \
+            minio/minio:latest server /data
+          docker run -d --name clamav -p 3310:3310 clamav/clamav:stable
+      - name: Wait for MinIO and clamd (virus DB load takes a while)
+        run: |
+          for i in $(seq 1 60); do curl -fs localhost:9000/minio/health/live && break; sleep 2; done
+          python3 - <<'PY'
+          import socket, time
+          deadline = time.time() + 600
+          while time.time() < deadline:
+              try:
+                  with socket.create_connection(("localhost", 3310), timeout=5) as s:
+                      s.sendall(b"zPING\0")
+                      if s.recv(16).startswith(b"PONG"):
+                          print("clamd ready"); break
+              except OSError:
+                  pass
+              time.sleep(5)
+          else:
+              raise SystemExit("clamd did not become ready")
+          PY
       - name: Migrations apply cleanly
         run: uv run alembic upgrade head
       - name: Tests
@@ -79,7 +107,7 @@ jobs:
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - uses: aquasecurity/trivy-action@0.28.0
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0 (pinned by SHA)
         with:
           image-ref: docuflow-backend:ci
           severity: CRITICAL,HIGH

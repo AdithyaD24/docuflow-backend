@@ -36,3 +36,26 @@ def test_request_path_never_imports_heavy_pdf_or_llm_libs() -> None:
     heavy = ("fitz", "pymupdf", "pikepdf", "ocrmypdf", "anthropic", "openai")
     for pkg in ("api", "services", "repositories", "core"):
         assert _violations(pkg, heavy) == [], pkg
+
+
+def test_api_process_never_imports_pdf_libraries() -> None:
+    """Importing the API app must not load PyMuPDF/pikepdf (they belong to workers)."""
+    import subprocess  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+
+    code = (
+        "import sys, app.main; "
+        "bad = [m for m in ('pymupdf', 'fitz', 'pikepdf') if m in sys.modules]; "
+        "print(','.join(bad))"
+    )
+    out = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert out.stdout.strip() == ""
+
+
+def test_dispatcher_task_name_matches_worker() -> None:
+    from app.services.gateways import INGEST_TASK  # noqa: PLC0415
+    from app.worker.tasks.ingest import ingest_document  # noqa: PLC0415
+
+    assert ingest_document.name == INGEST_TASK

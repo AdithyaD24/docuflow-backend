@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from celery import Celery, Task
+from celery.schedules import crontab
 from celery.signals import setup_logging, worker_process_init
 from kombu import Queue
 
@@ -31,6 +32,22 @@ class Queues:
 # Tasks live in app/worker/tasks/<queue>.py and are routed by module.
 TASK_ROUTES: dict[str, dict[str, str]] = {
     f"app.worker.tasks.{q}.*": {"queue": q} for q in Queues.ALL
+}
+
+
+BEAT_SCHEDULE: dict[str, dict[str, Any]] = {
+    "purge-trash": {
+        "task": "app.worker.tasks.default.purge_trash",
+        "schedule": crontab(minute="17", hour="3"),
+    },
+    "clean-orphan-uploads": {
+        "task": "app.worker.tasks.default.clean_orphan_uploads",
+        "schedule": crontab(minute="23"),
+    },
+    "reconcile-stuck-jobs": {
+        "task": "app.worker.tasks.default.reconcile_stuck_jobs",
+        "schedule": crontab(minute="*/10"),
+    },
 }
 
 
@@ -72,7 +89,7 @@ def create_celery() -> Celery[BaseTask]:
         task_eager_propagates=True,
         timezone="UTC",
         enable_utc=True,
-        beat_schedule={},  # populated in Phase 2+ (trash purge, stuck-job reconcile, …)
+        beat_schedule=BEAT_SCHEDULE,
         imports=[f"app.worker.tasks.{q}" for q in Queues.ALL],
     )
     return celery

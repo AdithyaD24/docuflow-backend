@@ -7,7 +7,7 @@ API, realtime gateway and background workers for **DocuFlow**, a web PDF collabo
 The React SPA lives in the separate **docuflow-frontend** repository.
 
 **Stack:** Python 3.12 · FastAPI · SQLAlchemy 2 (async) + Alembic · PostgreSQL 16 (pgvector, pg_trgm) ·
-Redis 7 · Celery 5 · S3/MinIO · ClamAV · structlog · Sentry
+Redis 7 · Celery 5 · S3/MinIO · ClamAV · PyMuPDF · pikepdf/qpdf · structlog · Sentry
 
 ## Status
 
@@ -15,8 +15,9 @@ Redis 7 · Celery 5 · S3/MinIO · ClamAV · structlog · Sentry
 |---|---|---|
 | 0 | Foundation: app skeleton, config, logging, errors, health, full data model + migration, Celery queues, storage, compose, CI | ✅ |
 | 1 | Auth (register, login, rotating refresh with reuse detection, email verification, password reset), workspaces + members, permission engine, rate limiting | ✅ |
-| 2 | Upload & document management | next |
-| 3–10 | See spec §16 | — |
+| 2 | Presigned + multipart upload, ingest pipeline (ClamAV, sanitize, linearize, pages, text, thumbnails), folders, documents (list/rename/move/trash/restore/download/versions), jobs, Beat housekeeping | ✅ |
+| 3 | Viewer (frontend repo) and viewer support APIs | next |
+| 4–10 | See spec §16 | — |
 
 ## Processes
 
@@ -81,4 +82,12 @@ tests/integration    real Postgres (TEST_DATABASE_URL)
 | GET | `/api/v1/workspaces/{id}` | workspace + my role |
 | GET/POST | `/api/v1/workspaces/{id}/members` | list / add by email |
 | DELETE | `/api/v1/workspaces/{id}/members/{user_id}` | remove, or leave |
+| GET/POST · PATCH/DELETE | `/api/v1/folders` · `/api/v1/folders/{id}` | folder tree |
+| POST | `/api/v1/documents/uploads` | start upload → presigned PUT or multipart part URLs |
+| POST | `/api/v1/documents/uploads/{id}/complete` | verify bytes, start ingest → 202 `{job_id}` |
+| GET | `/api/v1/documents` | list: `workspace_id`, `folder_id` (or `root`), `status`, `q`, `trashed`, `sort`, cursor |
+| GET · PATCH · DELETE | `/api/v1/documents/{id}` | detail (+pages, thumbnails, my permission) · rename/move (If-Match) · trash |
+| POST | `/api/v1/documents/{id}/restore` | restore from trash |
+| GET | `/api/v1/documents/{id}/download` · `/versions` · `/pages/{n}/thumbnail` | presigned download · history · thumbnail |
+| GET · POST | `/api/v1/jobs/{id}` · `/api/v1/jobs/{id}/cancel` | job status/progress · cancel |
 | GET | `/api/v1/openapi.json` | the contract the frontend generates types from |

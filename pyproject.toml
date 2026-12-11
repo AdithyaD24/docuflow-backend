@@ -24,6 +24,8 @@ dependencies = [
     "flower>=2.0",
     "argon2-cffi>=23.1",
     "pyjwt>=2.10",
+    "pymupdf>=1.25",
+    "pikepdf>=9.4",
 ]
 
 [dependency-groups]
@@ -60,6 +62,7 @@ select = ["E", "W", "F", "I", "B", "UP", "N", "S", "C4", "SIM", "RUF", "ASYNC", 
 ignore = [
     "PLR0913", # FastAPI deps / SQLAlchemy columns legitimately take many args
     "PLR2004", # magic values in comparisons are fine in tests and status codes
+    "PLR0917", # FastAPI endpoints take their dependencies as parameters
 ]
 
 [tool.ruff.lint.isort]
@@ -67,13 +70,15 @@ known-first-party = ["app"]
 known-third-party = ["alembic"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106", "PLR2004", "PT018", "RUF002"]
+"tests/**" = ["S101", "S105", "S106", "S107", "PLR2004", "PT018", "RUF002"]
 
 # ---------------------------------------------------------------- mypy
 [tool.mypy]
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
+# PyMuPDF ships without type hints.
+untyped_calls_exclude = ["pymupdf"]
 exclude = ["alembic/versions/"]
 
 [[tool.mypy.overrides]]

@@ -1,7 +1,7 @@
 """Aggregates every /api/v1 router. Feature routers are added phase by phase (spec §16):
 
 Phase 1: auth, users, workspaces  ✅
-Phase 2: folders, documents (uploads, list, trash, download), jobs
+Phase 2: folders, documents (uploads, list, trash, download), jobs  ✅
 Phase 4: annotations, comments/threads
 Phase 5: realtime ticket, notifications
 Phase 6: page operations, versions
@@ -14,10 +14,13 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api.v1 import auth, meta, users, workspaces
+from app.api.v1 import auth, documents, folders, jobs, meta, users, workspaces
 
 api_router = APIRouter()
 api_router.include_router(meta.router)
 api_router.include_router(auth.router)
 api_router.include_router(users.router)
 api_router.include_router(workspaces.router)
+api_router.include_router(folders.router)
+api_router.include_router(documents.router)
+api_router.include_router(jobs.router)

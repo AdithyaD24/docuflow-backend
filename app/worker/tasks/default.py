@@ -32,3 +32,27 @@ def send_email(*, to: str, subject: str, body: str) -> None:
             smtp.send_message(msg)
     except (OSError, smtplib.SMTPException) as exc:
         raise TransientError("smtp send failed") from exc
+
+
+@celery_app.task(name="app.worker.tasks.default.purge_trash")
+def purge_trash() -> int:
+    from app.core.config import get_settings  # noqa: PLC0415
+    from app.worker import maintenance  # noqa: PLC0415
+
+    return maintenance.purge_trash(get_settings())
+
+
+@celery_app.task(name="app.worker.tasks.default.clean_orphan_uploads")
+def clean_orphan_uploads() -> int:
+    from app.core.config import get_settings  # noqa: PLC0415
+    from app.worker import maintenance  # noqa: PLC0415
+
+    return maintenance.clean_orphan_uploads(get_settings())
+
+
+@celery_app.task(name="app.worker.tasks.default.reconcile_stuck_jobs")
+def reconcile_stuck_jobs() -> int:
+    from app.core.config import get_settings  # noqa: PLC0415
+    from app.worker import maintenance  # noqa: PLC0415
+
+    return maintenance.reconcile_stuck_jobs(get_settings())

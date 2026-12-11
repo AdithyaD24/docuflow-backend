@@ -66,6 +66,15 @@ class Settings(BaseSettings):
     s3_presign_ttl_seconds: int = 300  # spec §11: download URLs expire in 5 min
     upload_max_bytes: int = 200 * 1024 * 1024  # spec §11: default 200 MB
     multipart_threshold_bytes: int = 50 * 1024 * 1024  # spec §7: multipart > 50 MB
+    multipart_part_size_bytes: int = 16 * 1024 * 1024
+    upload_ttl_seconds: int = 3600  # presigned PUT/part URLs; uploads are slow on bad links
+
+    # ---------------------------------------------------------------- PDF processing
+    pdf_max_pages: int = 5_000  # PDF-bomb guard (spec §11)
+    pdf_max_objects: int = 2_000_000
+    trash_retention_days: int = 30
+    orphan_upload_hours: int = 24
+    stuck_job_minutes: int = 60
 
     # ---------------------------------------------------------------- auth
     jwt_secret: SecretStr = SecretStr(DEFAULT_JWT_SECRET)
@@ -82,6 +91,7 @@ class Settings(BaseSettings):
     frontend_url: str = "http://localhost:5173"  # links in verification / reset emails
 
     # ---------------------------------------------------------------- ClamAV / email
+    clamav_enabled: bool = True  # may only be disabled in local/test (enforced below)
     clamav_host: str = "localhost"
     clamav_port: int = 3310
     smtp_host: str = "localhost"
@@ -119,6 +129,8 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"JWT_SECRET must be set to a random value of >= {MIN_JWT_SECRET_LENGTH} chars"
             )
+        if self.is_production and not self.clamav_enabled:
+            raise ValueError("CLAMAV_ENABLED=false is not allowed in staging/production")
         return self
 
     @property

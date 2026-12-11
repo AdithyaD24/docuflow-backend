@@ -22,12 +22,18 @@ def test_version_key_rejects_zero() -> None:
         keys.version_key(WS, DOC, 0)
 
 
-def test_keys_are_unique() -> None:
-    assert keys.upload_key(WS, DOC) != keys.upload_key(WS, DOC)
+def test_version_keys_are_unique_unless_pinned() -> None:
+    assert keys.version_key(WS, DOC, 1) != keys.version_key(WS, DOC, 1)
+    job = uuid.UUID("00000000-0000-7000-8000-0000000000aa")
+    assert keys.version_key(WS, DOC, 1, job) == keys.version_key(WS, DOC, 1, job)
+
+
+def test_upload_key_is_deterministic() -> None:
+    assert keys.upload_key(WS, DOC) == f"ws/{WS}/uploads/{DOC}/original.pdf"
 
 
 def test_thumbnail_key_is_deterministic() -> None:
-    assert keys.thumbnail_key(WS, DOC, 1, 0) == f"ws/{WS}/docs/{DOC}/v/1/thumbs/0.webp"
+    assert keys.thumbnail_key(WS, DOC, 1, 0) == f"ws/{WS}/docs/{DOC}/v/1/thumbs/0.png"
 
 
 @pytest.mark.parametrize(
