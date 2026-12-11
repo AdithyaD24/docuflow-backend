@@ -174,6 +174,16 @@ async def test_upload_ingest_view_download(world: DocsWorld, db: AsyncSession) -
         assert b"/Linearized" in pdf.content[:2048]
         assert "attachment" in pdf.headers["content-disposition"]
 
+        view = await api.get(f"/api/v1/documents/{doc_id}/view", headers=ada.headers)
+        assert view.status_code == 200, view.text
+        assert view.json()["version_number"] == 1
+        assert view.json()["size_bytes"] == len(pdf.content)
+        ranged = await raw.get(view.json()["url"], headers={"Range": "bytes=0-1023"})
+        assert ranged.status_code == 206
+        assert ranged.content.startswith(b"%PDF")
+        assert len(ranged.content) == 1024
+        assert "attachment" not in ranged.headers.get("content-disposition", "")
+
     versions = (await api.get(f"/api/v1/documents/{doc_id}/versions", headers=ada.headers)).json()
     assert [v["version_number"] for v in versions] == [1]
     actions = set(
@@ -247,6 +257,10 @@ async def test_upload_validation(world: DocsWorld, settings: Settings) -> None:
         "/api/v1/documents/uploads", json=base | {"size_bytes": -1}, headers=ada.headers
     )
     assert bad.status_code == 422
+    assert (
+        await world.api.get("/api/v1/documents/not-a-uuid/view", headers=ada.headers)
+    ).status_code == 422
+    assert (await world.api.get(f"/api/v1/documents/{uuid7()}/view")).status_code == 401
 
 
 async def test_multipart_upload(world: DocsWorld, app: FastAPI, settings: Settings) -> None:
@@ -295,6 +309,8 @@ async def test_eicar_is_quarantined(world: DocsWorld, db: AsyncSession, settings
     assert job["result"]["code"] == "malware_detected"
     dl = await world.api.get(f"/api/v1/documents/{doc_id}/download", headers=ada.headers)
     assert dl.status_code == 409
+    view = await world.api.get(f"/api/v1/documents/{doc_id}/view", headers=ada.headers)
+    assert view.status_code == 409
     notes = (await db.scalars(select(Notification.type))).all()
     assert "document.quarantined" in notes
 
@@ -321,6 +337,9 @@ async def test_permissions(world: DocsWorld, db: AsyncSession) -> None:
     assert r.status_code == 200
     assert r.json()["my_permission"] == "viewer"
     assert (
+        await api.get(f"/api/v1/documents/{doc_id}/view", headers=viewer.headers)
+    ).status_code == 200
+    assert (
         await api.delete(f"/api/v1/documents/{doc_id}", headers=viewer.headers)
     ).status_code == 403
     up = await api.post(
@@ -333,6 +352,9 @@ async def test_permissions(world: DocsWorld, db: AsyncSession) -> None:
     # Outsider: nothing is revealed.
     assert (
         await api.get(f"/api/v1/documents/{doc_id}", headers=outsider.headers)
+    ).status_code == 404
+    assert (
+        await api.get(f"/api/v1/documents/{doc_id}/view", headers=outsider.headers)
     ).status_code == 404
     listing = await api.get("/api/v1/documents", headers=outsider.headers)
     assert doc_id not in {d["id"] for d in listing.json()["items"]}

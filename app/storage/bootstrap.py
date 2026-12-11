@@ -42,8 +42,14 @@ def ensure_bucket(*, attempts: int = 30, delay: float = 2.0) -> None:
                         "AllowedOrigins": settings.cors_allow_origins,
                         "AllowedMethods": ["GET", "PUT", "HEAD"],
                         "AllowedHeaders": ["*"],
-                        # The browser reads ETag to complete multipart uploads (DECISIONS D-021).
-                        "ExposeHeaders": ["ETag"],
+                        # The browser reads ETag to complete multipart uploads (DECISIONS D-021);
+                        # the viewer's range requests read Content-Range (D-038).
+                        "ExposeHeaders": [
+                            "ETag",
+                            "Content-Range",
+                            "Accept-Ranges",
+                            "Content-Length",
+                        ],
                         "MaxAgeSeconds": 3600,
                     }
                 ]

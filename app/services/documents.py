@@ -72,6 +72,14 @@ class Download:
     version_number: int
 
 
+@dataclass(frozen=True, slots=True)
+class ViewSource:
+    url: str
+    expires_in: int
+    version_number: int
+    size_bytes: int | None
+
+
 def plan_parts(size: int, preferred_part_size: int) -> tuple[int, int]:
     """(part_size, part_count) within S3's limits."""
     part_size = max(preferred_part_size, MIN_PART_SIZE, math.ceil(size / MAX_PARTS))
@@ -375,6 +383,24 @@ class DocumentService:
         await self.uow.commit()
         return Download(
             url=url, file_name=name, expires_in=ttl, version_number=version.version_number
+        )
+
+    async def view_source(self, actor: User, document_id: uuid.UUID) -> ViewSource:
+        """Inline URL for the in-browser viewer (PDF.js range requests). Reading is not an
+        audited event (spec §11 audits downloads), and the URL has no attachment disposition.
+        The viewer asks for a fresh URL when one expires (DECISIONS D-038)."""
+        doc, _ = await self._authorized(actor, document_id, Action.DOCUMENT_READ)
+        if doc.status is not DocumentStatus.READY or doc.current_version_id is None:
+            raise ConflictError("The document is not ready yet", code="document_not_ready")
+        version = await self.repo.get_version(doc.current_version_id)
+        if version is None:
+            raise NotFoundError("Version not found", code="version_not_found")
+        ttl = self.settings.s3_presign_ttl_seconds
+        return ViewSource(
+            url=self.storage.presign_get(version.storage_key, download_name=None, ttl=ttl),
+            expires_in=ttl,
+            version_number=version.version_number,
+            size_bytes=version.size_bytes,
         )
 
     # ------------------------------------------------------------ write

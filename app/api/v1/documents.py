@@ -24,6 +24,7 @@ from app.schemas.document import (
     UploadPart,
     UploadPlanOut,
     VersionOut,
+    ViewSourceOut,
     permission_name,
 )
 from app.services.documents import etag
@@ -215,6 +216,22 @@ async def download_document(
     d = await svc.download(user, document_id, version_number=version, flatten=flatten, ip=client.ip)
     return DownloadOut(
         url=d.url, file_name=d.file_name, expires_in=d.expires_in, version_number=d.version_number
+    )
+
+
+@router.get(
+    "/{document_id}/view",
+    response_model=ViewSourceOut,
+    responses=PROBLEMS,
+    summary="Short-lived inline URL of the current version, for the viewer",
+)
+async def view_document(
+    document_id: uuid.UUID, user: CurrentUser, svc: DocumentServiceDep, response: Response
+) -> ViewSourceOut:
+    v = await svc.view_source(user, document_id)
+    response.headers["Cache-Control"] = "no-store"
+    return ViewSourceOut(
+        url=v.url, expires_in=v.expires_in, version_number=v.version_number, size_bytes=v.size_bytes
     )
 
 

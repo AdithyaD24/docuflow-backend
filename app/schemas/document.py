@@ -138,6 +138,13 @@ class DocumentUpdate(APIModel):
     _name = field_validator("name")(lambda v: _no_path_chars(v) if v is not None else v)
 
 
+class ViewSourceOut(APIModel):
+    url: str = Field(description="Presigned inline GET; supports HTTP Range requests")
+    expires_in: int
+    version_number: int
+    size_bytes: int | None
+
+
 class DownloadOut(APIModel):
     url: str
     file_name: str

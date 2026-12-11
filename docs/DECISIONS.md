@@ -261,3 +261,12 @@ The `python:3.12-slim-bookworm` base image lags behind Debian security updates, 
 scan (CRITICAL/HIGH, fixable only) failed. The runtime stage now runs `apt-get upgrade`. Trivy
 writes JSON, and `scripts/trivy_annotations.py` turns findings into check annotations and still
 fails the job, so findings can be read without log access. The scan stays blocking.
+
+### D-038 Viewer source URL (`GET /documents/{id}/view`)
+The viewer needs the PDF bytes with HTTP Range support (spec §12, linearized files). It gets a
+presigned *inline* URL for the current version from `GET /documents/{id}/view`. That URL needs
+only `document.read`, is not written to the activity log (§11 audits downloads, not reads), and
+has the same 5-minute TTL as downloads. PDF.js streams through a custom range transport in the
+SPA, which asks for a fresh URL and retries when S3 answers 403 because the URL expired. That
+keeps the short TTL without breaking long viewing sessions. Bucket CORS now exposes
+`Content-Range`, `Accept-Ranges` and `Content-Length`.
