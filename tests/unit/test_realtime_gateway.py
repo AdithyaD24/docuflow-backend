@@ -209,11 +209,11 @@ async def test_two_people_see_each_others_events_and_presence(rig: Rig) -> None:
     )
     moved = await ada.sock.next("presence.update", not_from=ada.id)
     assert moved["data"]["page"] == 2 and moved["data"]["cursor"] == {"x": 1.0, "y": 2.0}
-    assert moved["data"]["connection_id"] == bob.id
+    assert moved["data"]["connection_id"] == bob.id and moved["data"]["document_id"] == str(doc)
 
     await bob.disconnect()
     bye = await ada.sock.next("presence.leave", not_from=ada.id)
-    assert bye["data"]["connection_id"] == bob.id
+    assert bye["data"]["connection_id"] == bob.id and bye["data"]["document_id"] == str(doc)
     members = await rig.gateway.presence.members(doc)
     assert [m["user"]["name"] for m in members] == ["ada"]
 

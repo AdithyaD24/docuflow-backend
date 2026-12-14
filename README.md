@@ -30,6 +30,7 @@ Redis 7 · Celery 5 · S3 (RustFS locally) · ClamAV · PyMuPDF · pikepdf/qpdf 
    `comment.*`, `presence.*`, `job.*`, `document.*` for that document. `notification.new` arrives
    on every connection of the user. `job.watch {job_id}` streams a job without opening its document.
 4. Send `presence.update {document_id, page, cursor}` (≤ 20 Hz) and answer `ping` with `pong`.
+   Presence events carry `document_id` and `connection_id`; ignore your own connection id.
 5. On reconnect, or on a `resync` message, refetch with `GET …/annotations?since=<synced_at>`.
 
 Close codes: 4401 bad ticket (get a new one), 4408 missed heartbeats, 4429 flooding, 1009 message

@@ -89,7 +89,9 @@ class Client:
     async def send(self, message: dict[str, Any]) -> None:
         await self.ws.send(json.dumps(message))
 
-    async def next(self, event_type: str, wait: float = 3.0) -> dict[str, Any]:
+    async def next(
+        self, event_type: str, wait: float = 3.0, *, about: str | None = None
+    ) -> dict[str, Any]:
         """Next message of that type, skipping heartbeats and our own presence echoes."""
 
         async def find() -> dict[str, Any]:
@@ -102,6 +104,8 @@ class Client:
                     continue
                 if msg["data"].get("connection_id") == self.connection_id != "":
                     continue
+                if about is not None and msg["data"].get("id") != about:
+                    continue  # e.g. the echo of an earlier event of our own
                 return msg
 
         return await asyncio.wait_for(find(), wait)
@@ -148,9 +152,8 @@ async def test_two_browsers_see_each_others_highlights_within_500ms(
                 f"/api/v1/documents/{doc_id}/annotations", json=HIGHLIGHT, headers=who.headers
             )
             assert r.status_code == 201, r.text
-            seen = await viewer.next("annotation.created")
+            seen = await viewer.next("annotation.created", about=r.json()["id"])
             latencies.append(time.perf_counter() - started)
-            assert seen["data"]["id"] == r.json()["id"]
             assert seen["data"]["geometry"] == r.json()["geometry"]
         assert max(latencies) < LIVE_BUDGET_SECONDS, latencies
 
@@ -192,7 +195,7 @@ async def test_reconnect_resyncs_changes_made_while_offline(
         assert items[first["id"]]["deleted_at"] is not None  # the tombstone
         # …and live again from here on.
         third = (await world.api.post(url, json=HIGHLIGHT, headers=ada.headers)).json()
-        assert (await b.next("annotation.created"))["data"]["id"] == third["id"]
+        await b.next("annotation.created", about=third["id"])
 
 
 async def test_mentions_arrive_live_in_the_inbox_and_by_email(

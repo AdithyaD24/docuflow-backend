@@ -290,6 +290,7 @@ class Session:
                 self.error("document_not_found", "Document not found", ref)
                 return
             entry: dict[str, Any] = {
+                "document_id": ref,
                 "connection_id": self.id,
                 "user": {"id": str(self.user.id), "name": self.user.name},
                 "page": None,
@@ -312,7 +313,7 @@ class Session:
             await self.gw.publish(
                 doc_channel(document_id),
                 "presence.leave",
-                {"connection_id": self.id, "user": entry["user"]},
+                {"document_id": str(document_id), "connection_id": self.id, "user": entry["user"]},
             )
 
     async def _presence(self, msg: PresenceUpdate) -> None:
