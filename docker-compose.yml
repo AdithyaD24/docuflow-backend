@@ -1,5 +1,6 @@
 # Local development stack for the DocuFlow backend (spec §15).
-# The frontend lives in its own repository (docuflow-frontend) and talks to http://localhost:8000.
+# The frontend lives in its own repository. Clone docuflow-frontend next to this repo and
+# `make dev-all` (profile "frontend") also runs its Vite dev server on http://localhost:5173.
 
 x-backend: &backend
   build:
@@ -105,6 +106,20 @@ services:
     depends_on:
       redis: { condition: service_healthy }
 
+  frontend:
+    profiles: ["frontend"]
+    image: node:22-alpine
+    working_dir: /app
+    command: ["sh", "-c", "npm ci && npm run dev -- --host 0.0.0.0"]
+    environment:
+      DEV_API_PROXY_TARGET: http://api:8000
+      DEV_WS_PROXY_TARGET: ws://realtime:8001
+    volumes:
+      - ../docuflow-frontend:/app
+      - frontend_node_modules:/app/node_modules
+    ports: ["5173:5173"]
+    depends_on: [api, realtime]
+
   flower:
     <<: *backend
     profiles: ["tools"]
@@ -112,6 +127,7 @@ services:
     ports: ["5555:5555"]
 
 volumes:
+  frontend_node_modules:
   pgdata:
   redisdata:
   s3data:

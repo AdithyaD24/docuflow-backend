@@ -50,6 +50,8 @@ over 4 KB, 1013 too slow to keep up, 1008 foreign Origin. Messages are `{v: 1, t
 ```bash
 # Full stack (requires Docker)
 make dev                 # postgres, redis, s3 (RustFS), clamav, mailpit, migrate, api, realtime, worker, beat
+make dev-all             # …plus the frontend dev server (clone docuflow-frontend next to this repo)
+make seed                # demo users (password docuflow-demo), a shared workspace, sample PDFs
 open http://localhost:8000/docs
 curl localhost:8000/health/ready
 

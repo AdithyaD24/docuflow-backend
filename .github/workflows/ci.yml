@@ -24,7 +24,7 @@ jobs:
       - run: uv sync --frozen
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run mypy app tests
+      - run: uv run mypy app tests scripts
 
   test:
     name: Tests
@@ -90,7 +90,7 @@ jobs:
       - name: Migrations apply cleanly
         run: uv run alembic upgrade head
       - name: Tests
-        run: uv run pytest --cov --cov-report=xml --junitxml=junit.xml
+        run: uv run pytest --cov --cov-report=xml --cov-fail-under=80 --junitxml=junit.xml
       - name: Annotate test failures
         if: failure()
         run: python3 scripts/junit_annotations.py junit.xml

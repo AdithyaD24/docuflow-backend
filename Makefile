@@ -3,8 +3,8 @@ SHELL := /bin/bash
 COMPOSE := docker compose
 UV := uv run
 
-.PHONY: help install dev down logs ps migrate revision downgrade test test-unit test-integration \
-        cov lint fmt typecheck check seed worker shell clean
+.PHONY: help install dev dev-all down logs ps migrate revision downgrade test test-unit test-integration \
+        cov lint fmt typecheck check seed fixtures worker shell clean
 
 help: ## Show targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-18s\033[0m %s\n",$$1,$$2}'
@@ -19,6 +19,12 @@ dev: ## Start the full backend stack (postgres, redis, s3, clamav, mailpit, api,
 	@echo "API      http://localhost:8000/docs"
 	@echo "Ready    http://localhost:8000/health/ready"
 	@echo "S3 console http://localhost:9001   Mailpit http://localhost:8025"
+
+dev-all: ## Backend stack + the frontend dev server (needs ../docuflow-frontend)
+	@test -d ../docuflow-frontend || (echo "clone docuflow-frontend next to this repo first" && exit 1)
+	@test -f .env || cp .env.example .env
+	$(COMPOSE) --profile frontend up -d --build
+	@echo "App      http://localhost:5173   (make seed for demo data)"
 
 down: ## Stop the stack
 	$(COMPOSE) down
@@ -59,12 +65,15 @@ fmt: ## Auto-format and fix
 	$(UV) ruff check . --fix
 
 typecheck: ## mypy (strict)
-	$(UV) mypy app tests
+	$(UV) mypy app tests scripts
 
 check: lint typecheck test ## Everything CI runs
 
-seed: ## Demo users / workspace / sample PDFs (implemented in Phase 1–2)
-	@echo "seed: not implemented until Phase 1 (users) and Phase 2 (documents)"
+seed: ## Demo users, a shared workspace and the sample PDFs (after `make dev`)
+	$(UV) python scripts/seed.py
+
+fixtures: ## Regenerate tests/fixtures/pdfs
+	$(UV) python scripts/make_fixtures.py
 
 worker: ## Run a worker on the host for all queues
 	$(UV) celery -A app.worker worker -Q ingest,pdf_ops,ocr,ai,default --loglevel INFO
