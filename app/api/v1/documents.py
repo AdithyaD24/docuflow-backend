@@ -207,7 +207,7 @@ async def restore_document(
 
 @router.get(
     "/{document_id}/download",
-    response_model=DownloadOut,
+    response_model=DownloadOut | JobAccepted,
     responses=PROBLEMS | {202: {"model": JobAccepted}},
     summary="Short-lived presigned download URL; `flatten=true` starts an export job (202)",
 )
