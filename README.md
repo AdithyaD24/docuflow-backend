@@ -17,8 +17,9 @@ Redis 7 · Celery 5 · S3 (RustFS locally) · ClamAV · PyMuPDF · pikepdf/qpdf 
 | 1 | Auth (register, login, rotating refresh with reuse detection, email verification, password reset), workspaces + members, permission engine, rate limiting | ✅ |
 | 2 | Presigned + multipart upload, ingest pipeline (ClamAV, sanitize, viewer-optimized output, pages, text, thumbnails), folders, documents (list/rename/move/trash/restore/download/versions), jobs, Beat housekeeping | ✅ |
 | 3 | Viewer support: inline range-capable view URL (`GET /documents/{id}/view`), viewer-optimized storage (D-039). The viewer itself is in docuflow-frontend | ✅ |
-| 4 | Annotations & comments | next |
-| 5–10 | See spec §16 | — |
+| 4 | Annotations (13 types, per-type geometry validation, rev/If-Match, undo via restore, `?since=` resync with tombstones), comment threads with @mentions → notifications, resolve/reopen, XFDF export/import, realtime events | ✅ |
+| 5 | Real-time gateway, presence, notifications | next |
+| 6–10 | See spec §16 | — |
 
 ## Processes
 

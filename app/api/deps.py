@@ -15,6 +15,7 @@ from app.core.ratelimit import SlidingWindowRateLimiter
 from app.core.redis import get_redis
 from app.db.session import get_db_session
 from app.models import User
+from app.repositories.annotations import AnnotationRepository
 from app.repositories.documents import DocumentRepository
 from app.repositories.sql import (
     SqlRefreshTokenRepository,
@@ -23,10 +24,18 @@ from app.repositories.sql import (
     SqlWorkspaceRepository,
 )
 from app.schemas.pagination import DEFAULT_LIMIT, MAX_LIMIT
+from app.services.annotations import AnnotationService
 from app.services.auth import AuthService, ClientInfo
 from app.services.documents import DocumentService
 from app.services.folders import FolderService
-from app.services.gateways import CeleryJobDispatcher, JobDispatcher, S3UploadStorage, UploadStorage
+from app.services.gateways import (
+    CeleryJobDispatcher,
+    EventPublisher,
+    JobDispatcher,
+    RedisEventPublisher,
+    S3UploadStorage,
+    UploadStorage,
+)
 from app.services.jobs import JobService
 from app.services.mail import CeleryMailer
 from app.services.workspaces import WorkspaceService
@@ -89,6 +98,22 @@ def get_job_service(
     )
 
 
+def get_event_publisher() -> EventPublisher:
+    return RedisEventPublisher()
+
+
+def get_annotation_service(
+    session: DBSession, events: Annotated[EventPublisher, Depends(get_event_publisher)]
+) -> AnnotationService:
+    return AnnotationService(
+        repo=AnnotationRepository(session),
+        documents=DocumentRepository(session),
+        uow=SqlUnitOfWork(session),
+        events=events,
+    )
+
+
+AnnotationServiceDep = Annotated[AnnotationService, Depends(get_annotation_service)]
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 DocumentServiceDep = Annotated[DocumentService, Depends(get_document_service)]
 FolderServiceDep = Annotated[FolderService, Depends(get_folder_service)]

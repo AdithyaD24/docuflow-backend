@@ -26,6 +26,7 @@ dependencies = [
     "pyjwt>=2.10",
     "pymupdf>=1.25",
     "pikepdf>=9.4",
+    "defusedxml>=0.7.1",
 ]
 
 [dependency-groups]
@@ -41,6 +42,7 @@ dev = [
     "testcontainers[postgres,redis,minio]>=4.8",
     "pre-commit>=4.0",
     "fakeredis>=2.26",
+    "types-defusedxml>=0.7.0.20260504",
 ]
 
 [build-system]

@@ -6,11 +6,17 @@ Real implementations wrap boto3 (sync, run in a worker thread) and Celery; tests
 from __future__ import annotations
 
 import uuid
-from typing import Protocol
+from typing import Any, Protocol
 
 import anyio
+from redis.exceptions import RedisError
 
+from app.core.logging import get_logger
+from app.core.redis import get_redis
+from app.realtime.events import build_event
 from app.storage import s3
+
+log = get_logger(__name__)
 
 
 class UploadStorage(Protocol):
@@ -74,3 +80,24 @@ class CeleryJobDispatcher:
 
         celery_app.control.revoke(celery_task_id)  # queued tasks are dropped; running ones
         # notice the cancelled job row at their next checkpoint
+
+
+class EventPublisher(Protocol):
+    """Realtime fan-out (spec §9). Called after the DB commit; the DB stays the source of truth."""
+
+    async def publish(
+        self, channels: list[str], event_type: str, payload: dict[str, Any]
+    ) -> None: ...
+
+
+class RedisEventPublisher:
+    async def publish(self, channels: list[str], event_type: str, payload: dict[str, Any]) -> None:
+        message = build_event(event_type, payload)
+        try:
+            redis = get_redis()
+            for channel in channels:
+                await redis.publish(channel, message)
+        except (RedisError, OSError):
+            # Best effort: clients resync with `?since=` on reconnect, so a lost event must
+            # never fail a request that has already committed.
+            log.warning("event_publish_failed", event_type=event_type)

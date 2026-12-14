@@ -39,7 +39,7 @@ class DocumentFilter:
     trashed: bool = False
 
 
-def _escape_like(value: str) -> str:
+def escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
@@ -87,7 +87,7 @@ class DocumentRepository:
         if flt.status:
             stmt = stmt.where(Document.status == flt.status)
         if flt.q:
-            stmt = stmt.where(Document.name.ilike(f"%{_escape_like(flt.q)}%", escape="\\"))
+            stmt = stmt.where(Document.name.ilike(f"%{escape_like(flt.q)}%", escape="\\"))
 
         desc = sort.startswith("-")
         column = {

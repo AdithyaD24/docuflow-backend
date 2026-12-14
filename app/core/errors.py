@@ -66,6 +66,16 @@ class ConflictError(AppError):
     status, code, title = HTTPStatus.CONFLICT, "conflict", "Conflict"
 
 
+class UnprocessableError(AppError):
+    """Semantic validation that needs data the request schema can't see (e.g. a page count)."""
+
+    status, code, title = (
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+        "validation_error",
+        "Validation Error",
+    )
+
+
 class PreconditionFailedError(AppError):
     status, code, title = (
         HTTPStatus.PRECONDITION_FAILED,

@@ -89,7 +89,7 @@ def plan_parts(size: int, preferred_part_size: int) -> tuple[int, int]:
 def parse_if_match(value: str | None) -> int:
     if value is None:
         raise PreconditionRequiredError(
-            "Send If-Match with the document's ETag", code="if_match_required"
+            "Send If-Match with the ETag you received", code="if_match_required"
         )
     raw = value.strip().removeprefix("W/").strip('"')
     if not raw.isdigit():

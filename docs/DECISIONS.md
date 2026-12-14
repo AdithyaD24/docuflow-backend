@@ -288,3 +288,75 @@ streams pack them together near the start. Ingest therefore saves with
 `object_stream_mode=generate` and without linearization. The goal (page 1 fast via range
 requests) wins over the stated means. Tests assert that page dictionaries live in object
 streams.
+
+## Phase 4 — Annotations & comments
+
+### D-040 Who may change which annotation
+Reading annotations and threads needs `document.read`. Creating one, and changing or deleting
+your own, needs `document.annotate` (commenter and up). Changing or deleting **someone else's**
+also needs `document.edit` (editor and up), so a commenter can't erase a colleague's markup.
+Redaction marks also need `document.redact` and signatures `document.sign` (both editor), since
+both lead to permanent changes later. Comment edits are author-only; deleting someone else's
+comment needs `document.edit`. Anyone who can comment can resolve or reopen a thread. People
+without any access get 404 (never 403) for annotations, threads and comments, like documents.
+
+### D-041 Geometry contract
+Geometry is stored in PDF user space, in points, unrotated, origin bottom-left: the page's own
+coordinate system, the same one PDF annotation dictionaries and XFDF use. That is what makes
+positions independent of zoom and page rotation (the Phase 4 acceptance test): the viewer
+applies both when it draws. Each type has exactly one shape (`rects`, `rect`, `paths`,
+`start`/`end`), validated with `extra="forbid"` and normalized (x0 < x1, y0 < y1). Coordinates
+must be finite and within ±100 000 pt. They are not checked against the page box, because only
+the CropBox size is stored, not its origin, and user space may be offset. Size limits: 500
+rects, 200 ink strokes, 20 000 points, 20 000 characters of content. Style is a whitelist
+(colors `#rrggbb`, opacity, stroke width, font size, icon name) so no CSS or markup reaches
+other users' browsers.
+
+### D-042 Concurrency, undo and retries
+- Every write bumps `rev`. `PATCH` requires `If-Match: "<rev>"`; a mismatch is **412**
+  `etag_mismatch`, as for documents (D-029), rather than the 409 that spec §9 also allows.
+  `DELETE` takes `If-Match` optionally.
+- Deletes are soft so that undo can bring the same annotation back (`POST
+  /annotations/{id}/restore`, same id, threads still attached) and so resyncs can carry
+  tombstones.
+- `POST .../annotations` accepts a client-generated `id`. Retrying the same create returns the
+  original with 200; the same id from someone else, or on another document, is 409. The SPA uses
+  this for optimistic drawing and safe retries.
+- The list filter is `?page_index=` (0-based, like the field), not the spec's `?page=`, so it
+  can't be mistaken for the 1-based page numbers used by the thumbnail route.
+
+### D-043 Resync with `?since=`
+`GET /documents/{id}/annotations` returns `synced_at`, the server time before the query ran.
+Passing it back as `since` returns everything changed after it, tombstones included. Writes
+commit in a different order than their timestamps, so the server reads 5 s further back. The
+client merges by `id`/`rev`, so overlap costs only a few duplicates. A new
+`(document_id, updated_at)` index (migration 0002) serves this query.
+
+### D-044 Mentions and threads
+- A mention is the token `@[Name](user:<uuid>)`, inserted by the SPA's picker, so renames never
+  break it.
+- The server keeps only mentioned people who can read the document. Others are dropped
+  silently, so mentions can't be used to probe who exists. A mention can't target yourself, and
+  a comment can mention at most 20 people.
+- Each kept mention creates a `comment.mention` notification and a `notification.new` event on
+  `user:{id}`. Email for mentions is Phase 5. Editing a comment notifies only people newly
+  mentioned.
+- Replying to a resolved thread reopens it.
+- `GET /documents/{id}/mentionable?q=` (not in the spec) feeds the picker. It lists workspace
+  members and people the document is shared with, and needs `document.comment`.
+
+### D-045 XFDF
+- **Export** (`document.download`, audited as `annotations.exported`) writes the standard
+  elements (`highlight`, `underline`, `strikeout`, `redact`, `text`, `freetext`, `ink`,
+  `square`, `circle`, `line`, `stamp`). Quads are in Acrobat order. Comments on an annotation
+  become `text` replies with `inreplyto`. Signatures export as a `Signature` stamp until Phase 8
+  stores their images. Page-level threads have no position and are not exported.
+- **Import** (`document.annotate`) parses with `defusedxml`, which rejects DTDs and entities
+  (XXE, entity expansion). Bodies are capped at 2 MB and 5 000 annotations, so parsing happens
+  in the request (plain XML, no PDF libraries).
+- Every imported annotation gets a new id and the importer as author. Re-importing therefore
+  duplicates rather than overwriting someone's work.
+- Replies, popups and unsupported types are skipped and reported. So are entries the importer's
+  role doesn't allow (e.g. a commenter importing redactions).
+- Import publishes a single `annotations.imported` event (clients refetch) instead of thousands
+  of `annotation.created`.

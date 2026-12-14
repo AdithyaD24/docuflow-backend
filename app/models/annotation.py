@@ -21,7 +21,10 @@ class Annotation(UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin, Base):
     """
 
     __tablename__ = "annotations"
-    __table_args__ = (Index(None, "document_id", "page_index"),)
+    __table_args__ = (
+        Index(None, "document_id", "page_index"),
+        Index("ix_annotations_document_id_updated_at", "document_id", "updated_at"),
+    )
 
     document_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("documents.id", ondelete="CASCADE"), nullable=False

@@ -5,9 +5,7 @@ from __future__ import annotations
 
 import socket
 import uuid
-from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import httpx
 import pytest
@@ -15,18 +13,14 @@ from fastapi import FastAPI
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api import deps
 from app.core.config import Settings, get_settings
 from app.db.uuid7 import uuid7
 from app.models import ActivityLog, Document, DocumentPermission, Notification
 from app.models.enums import DocumentRole
-from app.storage.bootstrap import ensure_bucket
 from app.worker import maintenance
 from app.worker.pipelines.ingest import IngestRun
 from app.worker.tasks.ingest import default_deps
-from tests import pdf_factory as f
-from tests.conftest import PASSWORD
-from tests.fakes import FakeMailer
+from tests.integration.world import DocsWorld
 
 pytestmark = pytest.mark.integration
 
@@ -40,95 +34,6 @@ def clamd_reachable(settings: Settings) -> bool:
             return True
     except OSError:
         return False
-
-
-@dataclass
-class RecordingDispatcher:
-    enqueued: list[uuid.UUID] = field(default_factory=list)
-    revoked: list[str] = field(default_factory=list)
-
-    def enqueue_ingest(self, job_id: uuid.UUID) -> str:
-        self.enqueued.append(job_id)
-        return f"task-{job_id}"
-
-    def revoke(self, celery_task_id: str) -> None:
-        self.revoked.append(celery_task_id)
-
-
-@dataclass
-class Actor:
-    id: str
-    headers: dict[str, str]
-    workspace_id: str  # personal workspace
-
-
-@dataclass
-class DocsWorld:
-    api: httpx.AsyncClient
-    dispatcher: RecordingDispatcher
-    tmp: Path
-
-    async def user(self, name: str) -> Actor:
-        email = f"{name}@example.com"
-        r = await self.api.post(
-            "/api/v1/auth/register", json={"email": email, "name": name, "password": PASSWORD}
-        )
-        assert r.status_code == 201, r.text
-        login = await self.api.post(
-            "/api/v1/auth/login", json={"email": email, "password": PASSWORD}
-        )
-        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
-        ws = (await self.api.get("/api/v1/workspaces", headers=headers)).json()["items"][0]
-        return Actor(r.json()["id"], headers, ws["id"])
-
-    async def start_upload(
-        self, who: Actor, data: bytes, *, name: str = "contract.pdf", **extra: object
-    ) -> dict[str, object]:
-        r = await self.api.post(
-            "/api/v1/documents/uploads",
-            json={"workspace_id": who.workspace_id, "name": name, "size_bytes": len(data)} | extra,
-            headers=who.headers,
-        )
-        assert r.status_code == 201, r.text
-        plan: dict[str, object] = r.json()
-        return plan
-
-    async def upload(
-        self, who: Actor, data: bytes, *, name: str = "contract.pdf", ingest: bool = True
-    ) -> tuple[str, str]:
-        plan = await self.start_upload(who, data, name=name)
-        assert plan["method"] == "PUT"
-        async with httpx.AsyncClient() as raw:  # straight to object storage, not the API
-            put = await raw.put(
-                str(plan["url"]), content=data, headers={"Content-Type": "application/pdf"}
-            )
-        assert put.status_code == 200, put.text
-        doc_id = str(plan["document_id"])
-        done = await self.api.post(
-            f"/api/v1/documents/uploads/{doc_id}/complete", headers=who.headers
-        )
-        assert done.status_code == 202, done.text
-        job_id = done.json()["job_id"]
-        if ingest:
-            IngestRun(uuid.UUID(job_id), default_deps()).run()
-        return doc_id, job_id
-
-    def pdf(self, pages: int = 3) -> bytes:
-        return f.text_pdf(self.tmp / f"{uuid.uuid4()}.pdf", pages=pages).read_bytes()
-
-
-@pytest.fixture(scope="session")
-def bucket() -> None:
-    ensure_bucket(attempts=5)
-
-
-@pytest.fixture
-async def world(
-    sql_api: tuple[httpx.AsyncClient, FakeMailer], app: FastAPI, bucket: None, tmp_path: Path
-) -> DocsWorld:
-    dispatcher = RecordingDispatcher()
-    app.dependency_overrides[deps.get_dispatcher] = lambda: dispatcher
-    return DocsWorld(sql_api[0], dispatcher, tmp_path)
 
 
 # ------------------------------------------------------------------ upload → view → download

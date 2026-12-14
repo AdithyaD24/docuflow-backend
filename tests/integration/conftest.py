@@ -29,7 +29,9 @@ from app.repositories.sql import (
     SqlWorkspaceRepository,
 )
 from app.services.auth import AuthService
+from app.storage.bootstrap import ensure_bucket
 from tests.fakes import FakeMailer
+from tests.integration.world import DocsWorld, RecordingDispatcher, RecordingEvents
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 ROOT = Path(__file__).parents[2]
@@ -89,3 +91,23 @@ async def sql_api(
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client, mailer
     app.dependency_overrides.clear()
+
+
+@pytest.fixture(scope="session")
+def bucket() -> None:
+    ensure_bucket(attempts=5)
+
+
+@pytest.fixture
+async def world(
+    sql_api: tuple[httpx.AsyncClient, FakeMailer],
+    app: FastAPI,
+    bucket: None,
+    tmp_path: Path,
+    db: AsyncSession,
+) -> DocsWorld:
+    dispatcher = RecordingDispatcher()
+    events = RecordingEvents()
+    app.dependency_overrides[deps.get_dispatcher] = lambda: dispatcher
+    app.dependency_overrides[deps.get_event_publisher] = lambda: events
+    return DocsWorld(sql_api[0], dispatcher, tmp_path, db, events)
