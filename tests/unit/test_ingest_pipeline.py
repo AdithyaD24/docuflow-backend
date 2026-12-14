@@ -152,7 +152,11 @@ def test_eicar_is_quarantined(world: World) -> None:
     assert note.user_id == world.owner
     assert note.type == "document.quarantined"
     assert "job.failed" in world.bus.types()
-    assert "notification.new" in world.bus.types()
+    [(channel, pushed)] = [(c, d) for c, t, d in world.bus.events if t == "notification.new"]
+    assert channel == [f"user:{world.owner}"]
+    # Same shape as an inbox item, so the SPA can show it without refetching.
+    assert pushed["id"] == str(note.id) and pushed["type"] == "document.quarantined"
+    assert pushed["payload"] == note.payload and pushed["read_at"] is None
 
 
 def test_malware_inside_a_real_pdf_is_quarantined(world: World) -> None:

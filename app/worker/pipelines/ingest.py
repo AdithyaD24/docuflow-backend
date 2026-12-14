@@ -35,7 +35,7 @@ from app.models.enums import DocumentStatus, JobStatus
 from app.pdf.errors import PdfRejectedError
 from app.pdf.extract import render_thumbnails
 from app.pdf.sanitize import SanitizeLimits
-from app.realtime.events import doc_channel, job_channel, user_channel
+from app.realtime.events import doc_channel, job_channel, notification_event, user_channel
 from app.scanning.clamav import Scanner
 from app.storage import keys
 from app.worker.errors import PermanentError
@@ -131,20 +131,22 @@ class IngestRun:
             doc = s.get(Document, self.document_id) if self.document_id else None
             if doc is not None:
                 doc.status = doc_status
+            note: Notification | None = None
             if notify and self.owner_id:
-                s.add(
-                    Notification(
-                        id=uuid7(),
-                        user_id=self.owner_id,
-                        type=notify,
-                        payload={
-                            "document_id": str(self.document_id),
-                            "name": doc.name if doc else None,
-                            "code": code,
-                            **(extra or {}),
-                        },
-                    )
+                note = Notification(
+                    id=uuid7(),
+                    user_id=self.owner_id,
+                    type=notify,
+                    payload={
+                        "document_id": str(self.document_id),
+                        "name": doc.name if doc else None,
+                        "code": code,
+                        **(extra or {}),
+                    },
+                    read_at=None,
+                    created_at=_now(),
                 )
+                s.add(note)
             if doc is not None:
                 s.add(
                     ActivityLog(
@@ -158,8 +160,11 @@ class IngestRun:
                 )
         payload = {"job_id": self.job_id, "document_id": self.document_id, "code": code}
         self.d.publish(self._channels(), "job.failed", payload)
-        if self.owner_id and notify:
-            self.d.publish([user_channel(self.owner_id)], "notification.new", payload)
+        if note is not None:
+            # Same shape as GET /notifications items, so the bell can show it as is.
+            self.d.publish(
+                [user_channel(note.user_id)], "notification.new", notification_event(note)
+            )
         log.info("ingest_failed", job_id=str(self.job_id), code=code)
 
     # ------------------------------------------------------------ run

@@ -7,13 +7,16 @@ from __future__ import annotations
 import json
 import uuid
 from functools import lru_cache
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from redis import Redis
 from redis.exceptions import RedisError
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
+
+if TYPE_CHECKING:
+    from app.models import Notification
 
 log = get_logger(__name__)
 EVENT_VERSION = 1
@@ -29,6 +32,17 @@ def job_channel(job_id: uuid.UUID) -> str:
 
 def user_channel(user_id: uuid.UUID) -> str:
     return f"user:{user_id}"
+
+
+def notification_event(note: Notification) -> dict[str, Any]:
+    """`notification.new` data: the same shape as a `GET /notifications` item."""
+    return {
+        "id": str(note.id),
+        "type": note.type,
+        "payload": note.payload,
+        "read_at": None,
+        "created_at": note.created_at.isoformat(),
+    }
 
 
 def build_event(event_type: str, payload: dict[str, Any]) -> str:

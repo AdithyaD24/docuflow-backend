@@ -20,7 +20,7 @@ import anyio
 
 from app.core.logging import get_logger
 from app.models import Notification, User
-from app.realtime.events import user_channel
+from app.realtime.events import notification_event, user_channel
 from app.repositories.interfaces import UnitOfWork
 from app.schemas.pagination import decode_cursor, encode_cursor
 from app.services.gateways import EventPublisher
@@ -42,16 +42,6 @@ class NotificationRepository(Protocol):
     async def mark_read(
         self, user_id: uuid.UUID, ids: Sequence[uuid.UUID] | None, at: datetime
     ) -> int: ...
-
-
-def event_payload(note: Notification) -> dict[str, Any]:
-    return {
-        "id": str(note.id),
-        "type": note.type,
-        "payload": note.payload,
-        "read_at": None,
-        "created_at": note.created_at.isoformat(),
-    }
 
 
 def _one_line(text: str, limit: int = MAX_SUBJECT) -> str:
@@ -104,7 +94,7 @@ class Notifier:
     ) -> None:
         for note in notes:
             await self.events.publish(
-                [user_channel(note.user_id)], "notification.new", event_payload(note)
+                [user_channel(note.user_id)], "notification.new", notification_event(note)
             )
             user = recipients.get(note.user_id)
             email = render_email(note, self.frontend_url)
