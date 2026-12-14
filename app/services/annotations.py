@@ -142,9 +142,14 @@ class AnnotationService:
         return actions
 
     async def _ready_version(self, doc: Document) -> tuple[uuid.UUID, int]:
-        if doc.status is not DocumentStatus.READY or doc.current_version_id is None:
+        current = (
+            await self.documents.lock_current_version(doc.id)
+            if doc.status is DocumentStatus.READY
+            else None
+        )
+        if current is None:
             raise ConflictError("The document is not ready yet", code="document_not_ready")
-        version = await self.documents.get_version(doc.current_version_id)
+        version = await self.documents.get_version(current)
         if version is None:
             raise ConflictError("The document is not ready yet", code="document_not_ready")
         return version.id, version.page_count or 0

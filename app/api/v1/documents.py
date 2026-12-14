@@ -8,7 +8,13 @@ from typing import Annotated
 from fastapi import APIRouter, Header, Query, Response, status
 from fastapi.responses import RedirectResponse
 
-from app.api.deps import ClientInfoDep, CurrentUser, DocumentServiceDep, LimitDep
+from app.api.deps import (
+    ClientInfoDep,
+    CurrentUser,
+    DocumentServiceDep,
+    LimitDep,
+    PageOpsServiceDep,
+)
 from app.core.errors import BadRequestError
 from app.models.enums import DocumentStatus
 from app.repositories.documents import DocumentFilter, SortKey
@@ -202,18 +208,32 @@ async def restore_document(
 @router.get(
     "/{document_id}/download",
     response_model=DownloadOut,
-    responses=PROBLEMS | {501: {"model": Problem}},
-    summary="Short-lived presigned download URL",
+    responses=PROBLEMS | {202: {"model": JobAccepted}},
+    summary="Short-lived presigned download URL; `flatten=true` starts an export job (202)",
 )
 async def download_document(
     document_id: uuid.UUID,
     user: CurrentUser,
     svc: DocumentServiceDep,
+    ops: PageOpsServiceDep,
     client: ClientInfoDep,
+    response: Response,
     version: Annotated[int | None, Query(ge=1)] = None,
     flatten: bool = False,
-) -> DownloadOut:
-    d = await svc.download(user, document_id, version_number=version, flatten=flatten, ip=client.ip)
+    idempotency_key: Annotated[str | None, Header(max_length=255)] = None,
+) -> DownloadOut | JobAccepted:
+    if flatten:
+        job = await ops.export(
+            user,
+            document_id,
+            flatten=True,
+            version_number=version,
+            key=idempotency_key,
+            ip=client.ip,
+        )
+        response.status_code = status.HTTP_202_ACCEPTED
+        return JobAccepted(job_id=str(job.id))
+    d = await svc.download(user, document_id, version_number=version, ip=client.ip)
     return DownloadOut(
         url=d.url, file_name=d.file_name, expires_in=d.expires_in, version_number=d.version_number
     )

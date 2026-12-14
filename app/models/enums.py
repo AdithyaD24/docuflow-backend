@@ -78,9 +78,27 @@ class JobType(StrEnum):
     DELETE_PAGES = "delete_pages"
     FLATTEN_EXPORT = "flatten_export"
     COMPRESS = "compress"
+    ORGANIZE = "organize"
+    INSERT_PAGES = "insert_pages"
+    EXTRACT_PAGES = "extract_pages"
+    RESTORE_VERSION = "restore_version"
     AI_INDEX = "ai_index"
     AI_SUMMARIZE = "ai_summarize"
     AI_EXTRACT = "ai_extract"
+
+
+VERSION_JOB_TYPES = frozenset(
+    {
+        JobType.ROTATE,
+        JobType.REORDER,
+        JobType.DELETE_PAGES,
+        JobType.ORGANIZE,
+        JobType.INSERT_PAGES,
+        JobType.COMPRESS,
+        JobType.RESTORE_VERSION,
+    }
+)
+"""Jobs that produce a new version of their document; one at a time per document."""
 
 
 class JobStatus(StrEnum):

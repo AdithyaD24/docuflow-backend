@@ -22,6 +22,9 @@ class SqlUnitOfWork:
     async def commit(self) -> None:
         await self.session.commit()
 
+    async def rollback(self) -> None:
+        await self.session.rollback()
+
 
 class SqlUserRepository:
     def __init__(self, session: AsyncSession) -> None:

@@ -100,7 +100,8 @@ async def test_upload_ingest_view_download(world: DocsWorld, db: AsyncSession) -
     )
     assert {"document.uploaded", "document.downloaded"} <= actions
     flat = await api.get(f"/api/v1/documents/{doc_id}/download?flatten=true", headers=ada.headers)
-    assert flat.status_code == 501
+    assert flat.status_code == 202  # an export job (Phase 6)
+    assert flat.json()["job_id"]
 
 
 async def test_complete_is_idempotent(world: DocsWorld) -> None:

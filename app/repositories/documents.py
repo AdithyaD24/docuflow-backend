@@ -24,7 +24,7 @@ from app.models import (
     ProcessingJob,
     WorkspaceMember,
 )
-from app.models.enums import DocumentStatus, JobType
+from app.models.enums import DocumentStatus, JobStatus, JobType
 
 SortKey = Literal["-updated_at", "updated_at", "-created_at", "created_at", "name", "-name"]
 
@@ -63,6 +63,15 @@ class DocumentRepository:
 
     async def get(self, document_id: uuid.UUID, *, for_update: bool = False) -> Document | None:
         return await self.session.get(Document, document_id, with_for_update=for_update)
+
+    async def lock_current_version(self, document_id: uuid.UUID) -> uuid.UUID | None:
+        """The current version id, read under a shared row lock: waits for a page operation
+        that is switching versions to commit, then returns the new one."""
+        return await self.session.scalar(
+            select(Document.current_version_id)
+            .where(Document.id == document_id)
+            .with_for_update(read=True)
+        )
 
     async def list_accessible(
         self,
@@ -162,6 +171,20 @@ class DocumentRepository:
                 ProcessingJob.job_type == JobType.INGEST,
             )
             .order_by(ProcessingJob.created_at.desc())
+            .limit(1)
+        )
+
+    async def active_job(
+        self, document_id: uuid.UUID, job_types: frozenset[JobType]
+    ) -> ProcessingJob | None:
+        """A queued or running job of these types on the document, if any."""
+        return await self.session.scalar(
+            select(ProcessingJob)
+            .where(
+                ProcessingJob.document_id == document_id,
+                ProcessingJob.job_type.in_(job_types),
+                ProcessingJob.status.in_((JobStatus.QUEUED, JobStatus.RUNNING)),
+            )
             .limit(1)
         )
 

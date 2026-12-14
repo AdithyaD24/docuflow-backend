@@ -429,3 +429,76 @@ upload progress in the library. Polling `GET /jobs/{id}` remains the fallback.
 - There are no notification preferences yet (they aren't in the spec). Adding them is a
   per-type check in `Notifier`.
 
+
+## Phase 6 — Page operations & versions (2026-12-14)
+
+### D-051 One worker pipeline, two libraries
+Page operations (`app/pdf/ops.py`) use pikepdf: copying page objects keeps fonts, forms and
+structure intact and is fast. Export and compress use PyMuPDF, which can write annotation
+appearance streams and resample images. Every op's output goes through the same
+`sanitize_and_extract` step as an upload before it becomes a version, so a version is always
+sanitized, viewer-optimized and has page rows, text and thumbnails. Range parsing lives in
+`app/pdf/ranges.py` (no PDF libraries) so the API can validate requests without importing
+worker code.
+
+### D-052 Versions, base-version pinning and one op at a time
+- Rotate, reorder, delete, organize, insert, compress and restore each produce version N+1.
+  The API records the version the request was made against (`base_version_id`). The worker
+  commits only if the document still points at it; otherwise the job fails with
+  `version_conflict` rather than discarding someone else's change.
+- Only one version-producing job may be queued or running per document. The check runs under
+  the document row lock, and a second request gets 409 `operation_in_progress`. Exports,
+  merges, splits and extracts don't change the source and are not limited.
+- The organize grid sends the final page list (`[{page, rotate}]`) to
+  `POST /pages/organize`, which is one job and one version (spec §12). Rotate, reorder and
+  delete are expressed as organize plans but keep their own job types for history.
+- Restore copies the old file into a new version: history is append-only and a restore can
+  itself be undone.
+
+### D-053 Annotations follow their pages
+Each op returns a page map (old index → new index, or none if the page is gone). In the commit
+transaction, the base version's annotations move to the new version, and their `rev` and
+`updated_at` are bumped. Annotations whose page was deleted are tombstoned, so `?since=` resync
+reports them as deleted. Page-level comment threads move the same way; a thread whose page is
+gone becomes document-level. Geometry needs no transform: it is stored in unrotated PDF space
+(D-041), and rotation and insertion don't change page boxes. Restore and compress keep each
+annotation on the same index if that page still exists.
+
+Race: an annotation created while the op commits could land on the old version. Creating an
+annotation now reads the current version under a shared row lock
+(`lock_current_version`, `FOR SHARE`). That waits for the worker's `FOR UPDATE` and then sees
+the new version. Annotation updates are already serialized by their own row lock.
+
+### D-054 Idempotency keys
+Every job-starting endpoint accepts `Idempotency-Key`, scoped per user (the existing
+`UNIQUE(user_id, idempotency_key)`). The job stores a hash of the operation, its target and its
+body:
+- Same key and same request: the original job, with no new job and no new dispatch, even if it
+  already finished.
+- Same key and a different request: 409 `idempotency_key_reused`.
+- Two concurrent first requests: the unique constraint picks one, and the loser answers with
+  the winner's job.
+
+Documents created by merge, split and extract get their ids when the job is created
+(`params.outputs`). A retried worker therefore reuses its object keys and finds the documents
+it already made instead of duplicating them.
+
+### D-055 Export with annotations
+`POST /documents/{id}/export {flatten, version}` (and the spec's
+`GET /download?flatten=true`, which now answers 202 with a job) writes our annotations as
+standard PDF annotation objects: Highlight, Underline, StrikeOut, Text, FreeText, Ink, Square,
+Circle, Line (with arrow ends) and Redact. The author is the annotation's title, and its comment
+thread goes into the popup text, so Acrobat lists them in its Comments pane. `flatten=true`
+bakes them into the page content. Redactions are exported as redaction *marks*; applying them
+permanently is Phase 7.
+
+The file goes to `exports/` under a key derived from the job id. `GET /jobs/{id}/download`
+gives the job's creator a presigned URL after re-checking document access, and is audited as a
+download. Job responses drop internal `*_key` fields.
+
+### D-056 New documents from merge, split and extract
+New documents go into the source's workspace: the first document's, for a merge. Split and
+extract also use the source's folder; merge takes an optional `folder_id`. They require
+`workspace.create_content` there, plus `document.download` on every source, because their
+content is copied. Merge takes at most 20 documents and a split at most 100 outputs.
+

@@ -19,7 +19,7 @@ Redis 7 · Celery 5 · S3 (RustFS locally) · ClamAV · PyMuPDF · pikepdf/qpdf 
 | 3 | Viewer support: inline range-capable view URL (`GET /documents/{id}/view`), viewer-optimized storage (D-039). The viewer itself is in docuflow-frontend | ✅ |
 | 4 | Annotations (13 types, per-type geometry validation, rev/If-Match, undo via restore, `?since=` resync with tombstones), comment threads with @mentions → notifications, resolve/reopen, XFDF export/import, realtime events | ✅ |
 | 5 | WebSocket gateway (one-time tickets, permission-checked rooms, Redis pub/sub fan-out, heartbeats, resync), presence with live cursors, job progress streaming, notification inbox (`/notifications`), email for mentions and workspace invites | ✅ |
-| 6 | Page operations & versions | next |
+| 6 | Page operations as versioned jobs (organize/rotate/reorder/delete/insert/compress/restore), merge/split/extract into new documents, annotations migrated across versions, export with native or flattened annotations, idempotency keys | ✅ |
 | 7–10 | See spec §16 | — |
 
 ## Realtime protocol (Phase 5)
@@ -89,6 +89,8 @@ tests/integration    real Postgres (TEST_DATABASE_URL)
 
 ## Endpoints so far
 
+Job-starting POSTs accept `Idempotency-Key`. Page numbers in page-op bodies are 1-based.
+
 | Method | Path | |
 |---|---|---|
 | GET | `/health/live` | liveness |
@@ -109,4 +111,9 @@ tests/integration    real Postgres (TEST_DATABASE_URL)
 | POST | `/api/v1/documents/{id}/restore` | restore from trash |
 | GET | `/api/v1/documents/{id}/download` · `/versions` · `/pages/{n}/thumbnail` | presigned download · history · thumbnail |
 | GET · POST | `/api/v1/jobs/{id}` · `/api/v1/jobs/{id}/cancel` | job status/progress · cancel |
+| POST | `/api/v1/documents/{id}/pages/organize` · `rotate` · `reorder` · `delete` · `insert` | new version → 202 `{job_id}` |
+| POST | `/api/v1/documents/{id}/compress` · `/versions/{n}/restore` | new version → 202 |
+| POST | `/api/v1/documents/merge` · `/{id}/split` · `/{id}/pages/extract` | new documents → 202 |
+| POST | `/api/v1/documents/{id}/export` (or `GET …/download?flatten=true`) | export with annotations → 202 |
+| GET | `/api/v1/jobs/{id}/download` | presigned URL of a finished export |
 | GET | `/api/v1/openapi.json` | the contract the frontend generates types from |

@@ -22,6 +22,7 @@ from app.api.v1 import (
     jobs,
     meta,
     notifications,
+    page_ops,
     realtime,
     users,
     workspaces,
@@ -33,6 +34,7 @@ api_router.include_router(auth.router)
 api_router.include_router(users.router)
 api_router.include_router(workspaces.router)
 api_router.include_router(folders.router)
+api_router.include_router(page_ops.router)  # before documents: POST /documents/merge
 api_router.include_router(documents.router)
 api_router.include_router(jobs.router)
 api_router.include_router(annotations_api.router)

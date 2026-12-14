@@ -17,7 +17,6 @@ from app.core.errors import (
     BadRequestError,
     ConflictError,
     NotFoundError,
-    NotImplementedYetError,
     PayloadTooLargeError,
     PreconditionFailedError,
     PreconditionRequiredError,
@@ -350,15 +349,10 @@ class DocumentService:
         document_id: uuid.UUID,
         *,
         version_number: int | None,
-        flatten: bool,
         ip: str | None,
     ) -> Download:
+        """The stored file as is. With annotations, see `PageOpsService.export`."""
         doc, _ = await self._authorized(actor, document_id, Action.DOCUMENT_DOWNLOAD)
-        if flatten:
-            raise NotImplementedYetError(
-                "Download with annotations arrives with the export job (Phase 6)",
-                code="flatten_not_available",
-            )
         if doc.status is not DocumentStatus.READY or doc.current_version_id is None:
             raise ConflictError("The document is not ready yet", code="document_not_ready")
         version = (

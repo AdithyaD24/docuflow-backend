@@ -200,4 +200,7 @@ class JobOut(APIModel):
 
     @classmethod
     def from_job(cls, j: ProcessingJob) -> JobOut:
-        return cls.model_validate(j)
+        out = cls.model_validate(j)
+        if out.result:  # storage keys stay internal (exports are fetched via /download)
+            out.result = {k: v for k, v in out.result.items() if not k.endswith("_key")}
+        return out

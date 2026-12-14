@@ -29,6 +29,10 @@ class RecordingDispatcher:
         self.enqueued.append(job_id)
         return f"task-{job_id}"
 
+    def enqueue_pdf_op(self, job_id: uuid.UUID) -> str:
+        self.enqueued.append(job_id)
+        return f"task-{job_id}"
+
     def revoke(self, celery_task_id: str) -> None:
         self.revoked.append(celery_task_id)
 
