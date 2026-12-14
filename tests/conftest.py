@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass, field
 
 import pytest
 
@@ -22,12 +22,17 @@ from fastapi import FastAPI
 from app.api import deps
 from app.core.config import Settings, get_settings
 from app.core.ratelimit import SlidingWindowRateLimiter
+from app.core.security import TokenPurpose, create_token
 from app.main import create_app
+from app.models import User
 from app.services.auth import AuthService
+from app.services.notifications import NotificationService, Notifier
 from app.services.workspaces import WorkspaceService
 from tests.fakes import (
     FakeDB,
+    FakeEvents,
     FakeMailer,
+    FakeNotificationRepository,
     FakeRefreshTokenRepository,
     FakeUnitOfWork,
     FakeUserRepository,
@@ -62,6 +67,7 @@ class FakeWorld:
     db: FakeDB
     mailer: FakeMailer
     redis: FakeAsyncRedis
+    events: FakeEvents = field(default_factory=FakeEvents)
 
     def auth_service(self, settings: Settings) -> AuthService:
         return AuthService(
@@ -73,11 +79,21 @@ class FakeWorld:
             mailer=self.mailer,
         )
 
+    def notifier(self) -> Notifier:
+        return Notifier(events=self.events, mailer=self.mailer, frontend_url="http://app.test")
+
     def workspace_service(self) -> WorkspaceService:
         return WorkspaceService(
             uow=FakeUnitOfWork(self.db),
             workspaces=FakeWorkspaceRepository(self.db),
             users=FakeUserRepository(self.db),
+            notifications=FakeNotificationRepository(self.db),
+            notifier=self.notifier(),
+        )
+
+    def notification_service(self) -> NotificationService:
+        return NotificationService(
+            repo=FakeNotificationRepository(self.db), uow=FakeUnitOfWork(self.db)
         )
 
 
@@ -93,8 +109,35 @@ async def api(
     """HTTP client against the real app, with repositories, mail and Redis replaced by fakes."""
     app.dependency_overrides[deps.get_auth_service] = lambda: world.auth_service(settings)
     app.dependency_overrides[deps.get_workspace_service] = world.workspace_service
+    app.dependency_overrides[deps.get_notification_service] = world.notification_service
     app.dependency_overrides[deps.get_rate_limiter] = lambda: SlidingWindowRateLimiter(world.redis)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
         yield c
     app.dependency_overrides.clear()
+
+
+# ------------------------------------------------------------------ users with tokens
+
+
+@dataclass
+class Actor:
+    user: User
+    headers: dict[str, str]
+
+
+MakeUser = Callable[[str], Awaitable[Actor]]
+
+
+@pytest.fixture
+def make_user(world: FakeWorld, settings: Settings) -> MakeUser:
+    async def _make(name: str) -> Actor:
+        user = await world.auth_service(settings).register(
+            email=f"{name}@example.com", name=name.title(), password=PASSWORD
+        )
+        token, _ = create_token(
+            settings, subject=user.id, purpose=TokenPurpose.ACCESS, ttl_seconds=600
+        )
+        return Actor(user, {"Authorization": f"Bearer {token}"})
+
+    return _make

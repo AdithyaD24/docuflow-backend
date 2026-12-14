@@ -87,6 +87,8 @@ async def sql_api(
     redis = FakeAsyncRedis(decode_responses=True)
     app.dependency_overrides[deps.get_auth_service] = auth_service
     app.dependency_overrides[deps.get_rate_limiter] = lambda: SlidingWindowRateLimiter(redis)
+    app.dependency_overrides[deps.get_mailer] = lambda: mailer
+    app.dependency_overrides[deps.get_event_publisher] = RecordingEvents
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client, mailer

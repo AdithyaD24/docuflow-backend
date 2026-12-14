@@ -3,7 +3,7 @@
 Phase 1: auth, users, workspaces  ✅
 Phase 2: folders, documents (uploads, list, trash, download), jobs  ✅
 Phase 4: annotations (+ XFDF), comment threads, mentions  ✅
-Phase 5: realtime ticket, notifications
+Phase 5: realtime ticket, notifications  ✅
 Phase 6: page operations, versions
 Phase 7: permissions, share links, activity
 Phase 8: search, signatures, forms
@@ -15,7 +15,17 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from app.api.v1 import annotations as annotations_api
-from app.api.v1 import auth, documents, folders, jobs, meta, users, workspaces
+from app.api.v1 import (
+    auth,
+    documents,
+    folders,
+    jobs,
+    meta,
+    notifications,
+    realtime,
+    users,
+    workspaces,
+)
 
 api_router = APIRouter()
 api_router.include_router(meta.router)
@@ -27,3 +37,5 @@ api_router.include_router(documents.router)
 api_router.include_router(jobs.router)
 api_router.include_router(annotations_api.router)
 api_router.include_router(annotations_api.comments_router)
+api_router.include_router(notifications.router)
+api_router.include_router(realtime.router)

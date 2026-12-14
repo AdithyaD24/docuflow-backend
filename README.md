@@ -18,8 +18,22 @@ Redis 7 · Celery 5 · S3 (RustFS locally) · ClamAV · PyMuPDF · pikepdf/qpdf 
 | 2 | Presigned + multipart upload, ingest pipeline (ClamAV, sanitize, viewer-optimized output, pages, text, thumbnails), folders, documents (list/rename/move/trash/restore/download/versions), jobs, Beat housekeeping | ✅ |
 | 3 | Viewer support: inline range-capable view URL (`GET /documents/{id}/view`), viewer-optimized storage (D-039). The viewer itself is in docuflow-frontend | ✅ |
 | 4 | Annotations (13 types, per-type geometry validation, rev/If-Match, undo via restore, `?since=` resync with tombstones), comment threads with @mentions → notifications, resolve/reopen, XFDF export/import, realtime events | ✅ |
-| 5 | Real-time gateway, presence, notifications | next |
-| 6–10 | See spec §16 | — |
+| 5 | WebSocket gateway (one-time tickets, permission-checked rooms, Redis pub/sub fan-out, heartbeats, resync), presence with live cursors, job progress streaming, notification inbox (`/notifications`), email for mentions and workspace invites | ✅ |
+| 6 | Page operations & versions | next |
+| 7–10 | See spec §16 | — |
+
+## Realtime protocol (Phase 5)
+
+1. `POST /api/v1/realtime/ticket` → `{ticket, expires_in: 60}` (single use).
+2. Connect `ws://…:8001/ws?ticket=…` → `ready {connection_id, user, heartbeat_seconds}`.
+3. Send `join {document_id}` → `joined {presence[]}`, then receive `annotation.*`, `thread.*`,
+   `comment.*`, `presence.*`, `job.*`, `document.*` for that document. `notification.new` arrives
+   on every connection of the user. `job.watch {job_id}` streams a job without opening its document.
+4. Send `presence.update {document_id, page, cursor}` (≤ 20 Hz) and answer `ping` with `pong`.
+5. On reconnect, or on a `resync` message, refetch with `GET …/annotations?since=<synced_at>`.
+
+Close codes: 4401 bad ticket (get a new one), 4408 missed heartbeats, 4429 flooding, 1009 message
+over 4 KB, 1013 too slow to keep up, 1008 foreign Origin. Messages are `{v: 1, type, data}`.
 
 ## Processes
 

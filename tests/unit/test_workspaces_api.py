@@ -3,40 +3,12 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 
 import httpx
 import pytest
 
-from app.core.config import Settings
-from app.core.security import TokenPurpose, create_token
-from app.models import User
 from app.models.enums import WorkspaceRole
-from tests.conftest import PASSWORD, FakeWorld
-
-
-@dataclass
-class Actor:
-    user: User
-    headers: dict[str, str]
-
-
-MakeUser = Callable[[str], Awaitable[Actor]]
-
-
-@pytest.fixture
-def make_user(world: FakeWorld, settings: Settings) -> MakeUser:
-    async def _make(name: str) -> Actor:
-        user = await world.auth_service(settings).register(
-            email=f"{name}@example.com", name=name.title(), password=PASSWORD
-        )
-        token, _ = create_token(
-            settings, subject=user.id, purpose=TokenPurpose.ACCESS, ttl_seconds=600
-        )
-        return Actor(user, {"Authorization": f"Bearer {token}"})
-
-    return _make
+from tests.conftest import Actor, FakeWorld, MakeUser
 
 
 async def _create_ws(api: httpx.AsyncClient, owner: Actor, name: str = "Legal") -> str:

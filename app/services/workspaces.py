@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from app.core.errors import BadRequestError, ConflictError, ForbiddenError, NotFoundError
 from app.db.uuid7 import uuid7
-from app.models import User, Workspace, WorkspaceMember
+from app.models import Notification, User, Workspace, WorkspaceMember
 from app.models.enums import WorkspaceRole
 from app.permissions import Action, WorkspaceGrants, authorize
 from app.repositories.interfaces import UnitOfWork, UserRepository, WorkspaceRepository
 from app.schemas.pagination import decode_cursor, encode_cursor
 from app.services.auth import normalize_email
+from app.services.notifications import MEMBER_ADDED, NotificationRepository, Notifier
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,11 +31,19 @@ class MemberView:
 
 class WorkspaceService:
     def __init__(
-        self, *, uow: UnitOfWork, workspaces: WorkspaceRepository, users: UserRepository
+        self,
+        *,
+        uow: UnitOfWork,
+        workspaces: WorkspaceRepository,
+        users: UserRepository,
+        notifications: NotificationRepository,
+        notifier: Notifier,
     ) -> None:
         self.uow = uow
         self.workspaces = workspaces
         self.users = users
+        self.notifications = notifications
+        self.notifier = notifier
 
     async def _grants(self, actor: User, workspace_id: uuid.UUID) -> WorkspaceGrants:
         member = await self.workspaces.get_member(workspace_id, actor.id)
@@ -88,7 +98,9 @@ class WorkspaceService:
     async def add_member(
         self, actor: User, workspace_id: uuid.UUID, *, email: str, role: WorkspaceRole
     ) -> MemberView:
-        _, grants = await self._authorized(actor, workspace_id, Action.WORKSPACE_MANAGE_MEMBERS)
+        workspace, grants = await self._authorized(
+            actor, workspace_id, Action.WORKSPACE_MANAGE_MEMBERS
+        )
         if role is WorkspaceRole.OWNER:
             raise BadRequestError(
                 "A workspace has exactly one owner; ownership transfer is a separate action",
@@ -105,7 +117,22 @@ class WorkspaceService:
 
         member = WorkspaceMember(workspace_id=workspace_id, user_id=user.id, role=role)
         await self.workspaces.add_member(member)
+        note = Notification(
+            id=uuid7(),
+            user_id=user.id,
+            type=MEMBER_ADDED,
+            payload={
+                "workspace_id": str(workspace.id),
+                "workspace_name": workspace.name,
+                "role": role.value,
+                "actor": {"id": str(actor.id), "name": actor.name},
+            },
+            read_at=None,
+            created_at=datetime.now(UTC),
+        )
+        await self.notifications.add(note)
         await self.uow.commit()
+        await self.notifier.deliver([note], {user.id: user})
         return MemberView(member, user)
 
     async def remove_member(self, actor: User, workspace_id: uuid.UUID, user_id: uuid.UUID) -> None:

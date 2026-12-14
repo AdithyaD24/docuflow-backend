@@ -360,3 +360,72 @@ client merges by `id`/`rev`, so overlap costs only a few duplicates. A new
   role doesn't allow (e.g. a commenter importing redactions).
 - Import publishes a single `annotations.imported` event (clients refetch) instead of thousands
   of `annotation.created`.
+
+## Phase 5 — Real-time collaboration & notifications
+
+### D-046 WebSocket auth with one-time tickets
+`POST /realtime/ticket` swaps the access token for a random 256-bit ticket. Redis stores only
+its SHA-256, for 60 s, and the gateway consumes it with `GETDEL`, so a ticket that leaks from a
+log can't be replayed. The spec writes `/ws?token=`; the parameter is named `ticket` so nobody
+mistakes it for the JWT. An unknown, expired or reused ticket, or an inactive user, is accepted
+and then closed with 4401: browsers can't read HTTP status codes from a failed handshake, but
+they can read close codes. CORS doesn't apply to WebSockets, so the gateway checks `Origin`
+against the CORS allowlist itself (cross-site WebSocket hijacking) before it spends the ticket.
+Clients without an `Origin` header (not browsers) are allowed; they still need a ticket.
+
+### D-047 Gateway design
+- One Redis pub/sub connection per gateway process, multiplexed across its sockets. A channel
+  is subscribed while at least one local socket needs it. Redis messages are already the wire
+  format, so they are forwarded without re-encoding.
+- Each socket has a bounded send queue (512). A client that falls behind is closed with 1013
+  instead of buffered without limit. It reconnects and resyncs, which costs less than unbounded
+  gateway memory.
+- If the pub/sub connection breaks, events published meanwhile are lost. When it recovers, the
+  gateway resubscribes and sends `resync` to every socket, and clients refetch with `?since=`
+  (D-043). The database stays the source of truth.
+- Limits per socket: messages of at most 4 KB (1009), 40 messages/s with a burst of 60 (4429),
+  20 rooms, 50 watched jobs. Malformed messages get an `error` reply and the socket stays open.
+- Every join checks `document.read` through the same `permissions.can` policy as REST. "No
+  access" and "doesn't exist" give the same `document_not_found`. Access is re-checked on every
+  heartbeat (25 s), so someone removed from a document stops receiving its events within one
+  heartbeat (`left {reason: "forbidden"}`).
+- Sockets live for hours and DB sessions must not, so each check opens its own short session.
+- The server pings every 25 s and closes a socket it hasn't heard from in 65 s (4408).
+- Events are not filtered per sender: a client ignores its own presence by `connection_id`, and
+  ignores annotation events whose `rev` it already has.
+
+### D-048 Presence
+Presence lives in one Redis hash per document, `presence:doc:{id}`, with one field per
+connection (not per user, so two tabs are two cursors). Each entry holds the page and a cursor
+in PDF points, so cursors land correctly at any zoom or rotation. Entries are refreshed on every
+heartbeat and pruned on read once older than 75 s. That clears entries a crashed gateway left
+behind without a sweeper. The key has a 120 s TTL. Clients throttle cursor updates to 20 Hz; the
+server drops anything faster than 25 Hz to allow for jitter. Presence is never written to
+Postgres (spec §9).
+
+### D-049 Job progress
+Workers already publish `job.*` to `job:{id}` and `doc:{id}`. People in a document's room get
+them through the room. `job.watch {job_id}` (owner, or anyone who can read the job's document,
+the same rule as `GET /jobs/{id}`) streams a job without joining its document, for example
+upload progress in the library. Polling `GET /jobs/{id}` remains the fallback.
+
+### D-050 Notifications and email
+- `GET /notifications?unread=&limit=&cursor=` returns the newest first, keyset-paged by UUIDv7
+  id, plus `unread_count`. `POST /notifications/read` takes either `{ids: [...≤100]}` or
+  `{all: true}`. Ids that belong to someone else are ignored rather than rejected: the update
+  is scoped to the caller, so it reveals nothing.
+- Services create notification rows in their own transaction. After the commit, `Notifier`
+  publishes `notification.new` and queues the email on Celery's `default` queue. Delivery is
+  best effort: a broker or Redis failure is logged and never fails a request that has already
+  committed.
+- Only mentions (`comment.mention`) and being added to a workspace
+  (`workspace.member_added`) are emailed. Processing failures stay in the app. Inactive users
+  get no email.
+- "Email for shares": document-level sharing by email arrives in Phase 7 and will reuse
+  `Notifier`. In Phase 5, the share that exists, being added to a workspace, notifies and
+  emails.
+- Subjects are reduced to one line and capped at 150 characters (no header injection). Ids in
+  links are URL-encoded. Bodies are plain text.
+- There are no notification preferences yet (they aren't in the spec). Adding them is a
+  per-type check in `Notifier`.
+

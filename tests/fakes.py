@@ -7,10 +7,12 @@ The SQL implementations are covered by tests/integration against a real database
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from typing import Any
 
-from app.models import RefreshToken, User, Workspace, WorkspaceMember
+from app.models import Notification, RefreshToken, User, Workspace, WorkspaceMember
 from app.models.enums import WorkspaceRole
 
 
@@ -28,6 +30,7 @@ class FakeDB:
     tokens: dict[str, RefreshToken] = field(default_factory=dict)
     workspaces: dict[uuid.UUID, Workspace] = field(default_factory=dict)
     members: dict[tuple[uuid.UUID, uuid.UUID], WorkspaceMember] = field(default_factory=dict)
+    notifications: dict[uuid.UUID, Notification] = field(default_factory=dict)
     commits: int = 0
 
 
@@ -161,3 +164,57 @@ class FakeMailer:
 
     def last_to(self, to: str) -> SentEmail:
         return next(m for m in reversed(self.sent) if m.to == to)
+
+
+class FakeNotificationRepository:
+    def __init__(self, db: FakeDB) -> None:
+        self.db = db
+
+    async def add(self, note: Notification) -> None:
+        if getattr(note, "created_at", None) is None:
+            note.created_at = datetime.now(UTC)
+        self.db.notifications[note.id] = note
+
+    async def list_for_user(
+        self, user_id: uuid.UUID, *, unread_only: bool, limit: int, before: uuid.UUID | None
+    ) -> list[Notification]:
+        rows = sorted(
+            (
+                n
+                for n in self.db.notifications.values()
+                if n.user_id == user_id
+                and (not unread_only or n.read_at is None)
+                and (before is None or n.id < before)
+            ),
+            key=lambda n: n.id,
+            reverse=True,
+        )
+        return rows[:limit]
+
+    async def unread_count(self, user_id: uuid.UUID) -> int:
+        return sum(
+            1 for n in self.db.notifications.values() if n.user_id == user_id and n.read_at is None
+        )
+
+    async def mark_read(
+        self, user_id: uuid.UUID, ids: Sequence[uuid.UUID] | None, at: datetime
+    ) -> int:
+        changed = 0
+        for n in self.db.notifications.values():
+            if n.user_id == user_id and n.read_at is None and (ids is None or n.id in ids):
+                n.read_at = at
+                changed += 1
+        return changed
+
+
+@dataclass
+class FakeEvents:
+    """Stands in for Redis pub/sub: (channel, event type, payload) per published event."""
+
+    sent: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
+
+    async def publish(self, channels: list[str], event_type: str, payload: dict[str, Any]) -> None:
+        self.sent += [(c, event_type, payload) for c in channels]
+
+    def types(self, channel: str | None = None) -> list[str]:
+        return [t for c, t, _ in self.sent if channel is None or c == channel]

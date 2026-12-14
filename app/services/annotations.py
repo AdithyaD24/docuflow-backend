@@ -32,7 +32,7 @@ from app.models import Annotation, Comment, CommentThread, Document, Notificatio
 from app.models.enums import AnnotationType, DocumentStatus
 from app.permissions import Action, DocumentGrants, authorize, can
 from app.permissions.resolver import load_document_grants
-from app.realtime.events import doc_channel, user_channel
+from app.realtime.events import doc_channel
 from app.repositories.annotations import AnnotationRepository
 from app.repositories.documents import DocumentRepository
 from app.repositories.sql import SqlUnitOfWork
@@ -48,11 +48,12 @@ from app.services import xfdf
 from app.services.documents import download_name, parse_if_match
 from app.services.gateways import EventPublisher
 from app.services.mentions import excerpt, parse_mentions, plain_text
+from app.services.notifications import MENTION, Notifier
 
 # Resync window overlap: writes commit in a different order than their timestamps.
 SYNC_OVERLAP = timedelta(seconds=5)
 MENTIONABLE_LIMIT = 20
-MENTION_NOTIFICATION = "comment.mention"
+MENTION_NOTIFICATION = MENTION
 
 
 def annotation_etag(annotation: Annotation) -> str:
@@ -99,11 +100,13 @@ class AnnotationService:
         documents: DocumentRepository,
         uow: SqlUnitOfWork,
         events: EventPublisher,
+        notifier: Notifier,
     ) -> None:
         self.repo = repo
         self.documents = documents
         self.uow = uow
         self.events = events
+        self.notifier = notifier
 
     @staticmethod
     def _now() -> datetime:
@@ -614,14 +617,8 @@ class AnnotationService:
         return notes
 
     async def _notify(self, notes: list[Notification]) -> None:
-        for note in notes:
-            await self.events.publish(
-                [user_channel(note.user_id)],
-                "notification.new",
-                {
-                    "id": str(note.id),
-                    "type": note.type,
-                    "payload": note.payload,
-                    "created_at": note.created_at.isoformat(),
-                },
-            )
+        """After commit: `notification.new` on each recipient's channel, plus an email."""
+        if not notes:
+            return
+        recipients = {n.user_id: await self.repo.get_user(n.user_id) for n in notes}
+        await self.notifier.deliver(notes, recipients)

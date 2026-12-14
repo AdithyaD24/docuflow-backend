@@ -17,6 +17,7 @@ from app.db.session import get_db_session
 from app.models import User
 from app.repositories.annotations import AnnotationRepository
 from app.repositories.documents import DocumentRepository
+from app.repositories.notifications import SqlNotificationRepository
 from app.repositories.sql import (
     SqlRefreshTokenRepository,
     SqlUnitOfWork,
@@ -37,7 +38,8 @@ from app.services.gateways import (
     UploadStorage,
 )
 from app.services.jobs import JobService
-from app.services.mail import CeleryMailer
+from app.services.mail import CeleryMailer, Mailer
+from app.services.notifications import NotificationService, Notifier
 from app.services.workspaces import WorkspaceService
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -55,12 +57,38 @@ def get_auth_service(session: DBSession, settings: SettingsDep) -> AuthService:
     )
 
 
-def get_workspace_service(session: DBSession) -> WorkspaceService:
+def get_event_publisher() -> EventPublisher:
+    return RedisEventPublisher()
+
+
+EventsDep = Annotated[EventPublisher, Depends(get_event_publisher)]
+
+
+def get_mailer() -> Mailer:
+    return CeleryMailer()
+
+
+def get_notifier(
+    settings: SettingsDep, events: EventsDep, mailer: Annotated[Mailer, Depends(get_mailer)]
+) -> Notifier:
+    return Notifier(events=events, mailer=mailer, frontend_url=settings.frontend_url)
+
+
+NotifierDep = Annotated[Notifier, Depends(get_notifier)]
+
+
+def get_workspace_service(session: DBSession, notifier: NotifierDep) -> WorkspaceService:
     return WorkspaceService(
         uow=SqlUnitOfWork(session),
         workspaces=SqlWorkspaceRepository(session),
         users=SqlUserRepository(session),
+        notifications=SqlNotificationRepository(session),
+        notifier=notifier,
     )
+
+
+def get_notification_service(session: DBSession) -> NotificationService:
+    return NotificationService(repo=SqlNotificationRepository(session), uow=SqlUnitOfWork(session))
 
 
 def get_upload_storage() -> UploadStorage:
@@ -98,18 +126,15 @@ def get_job_service(
     )
 
 
-def get_event_publisher() -> EventPublisher:
-    return RedisEventPublisher()
-
-
 def get_annotation_service(
-    session: DBSession, events: Annotated[EventPublisher, Depends(get_event_publisher)]
+    session: DBSession, events: EventsDep, notifier: NotifierDep
 ) -> AnnotationService:
     return AnnotationService(
         repo=AnnotationRepository(session),
         documents=DocumentRepository(session),
         uow=SqlUnitOfWork(session),
         events=events,
+        notifier=notifier,
     )
 
 
@@ -117,6 +142,7 @@ AnnotationServiceDep = Annotated[AnnotationService, Depends(get_annotation_servi
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 DocumentServiceDep = Annotated[DocumentService, Depends(get_document_service)]
 FolderServiceDep = Annotated[FolderService, Depends(get_folder_service)]
+NotificationServiceDep = Annotated[NotificationService, Depends(get_notification_service)]
 JobServiceDep = Annotated[JobService, Depends(get_job_service)]
 WorkspaceServiceDep = Annotated[WorkspaceService, Depends(get_workspace_service)]
 
