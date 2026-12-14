@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import os
+from collections.abc import AsyncIterator
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine, inspect, text
 
+from app.db.session import dispose_engines
 from app.models import Base
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(autouse=True)
+async def fresh_pools() -> AsyncIterator[None]:
+    """The schema is dropped and recreated here, so pooled connections would keep prepared
+    plans for the old tables ("cached plan must not change result type") in later tests."""
+    yield
+    await dispose_engines()
 
 
 def test_upgrade_downgrade_roundtrip(alembic_cfg: Config) -> None:

@@ -88,7 +88,8 @@ async def sql_api(
     app.dependency_overrides[deps.get_auth_service] = auth_service
     app.dependency_overrides[deps.get_rate_limiter] = lambda: SlidingWindowRateLimiter(redis)
     app.dependency_overrides[deps.get_mailer] = lambda: mailer
-    app.dependency_overrides[deps.get_event_publisher] = RecordingEvents
+    # A factory, not the class: FastAPI would read the dataclass fields as request parameters.
+    app.dependency_overrides[deps.get_event_publisher] = lambda: RecordingEvents()  # noqa: PLW0108
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         yield client, mailer

@@ -1,5 +1,6 @@
-"""Publishing realtime events to Redis pub/sub (spec §9). The gateway (`app.realtime.gateway`) subscribes to
-`doc:{id}`, `job:{id}` and `user:{id}` and fans out to sockets. Messages are versioned JSON."""
+"""Publishing realtime events to Redis pub/sub (spec §9). The gateway (`app.realtime.gateway`)
+subscribes to `doc:{id}`, `job:{id}` and `user:{id}` and fans out to sockets. Messages are
+versioned JSON."""
 
 from __future__ import annotations
 
