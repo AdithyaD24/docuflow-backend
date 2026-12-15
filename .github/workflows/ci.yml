@@ -186,10 +186,12 @@ jobs:
       - name: Metrics endpoint reports the run
         run: |
           curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" localhost:8000/metrics > metrics.txt
-          grep -E '^docuflow_(http_requests_total|queue_depth|jobs_total|job_duration_seconds_count)' metrics.txt | head -40
-          grep -q 'route="/api/v1/documents/{document_id}/annotations"' metrics.txt
-          grep -q 'docuflow_jobs_total{state="SUCCESS"' metrics.txt
-          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8000/metrics)" = 404
+          grep -E '^docuflow_' metrics.txt | grep -v _bucket | head -60
+          fail() { echo "::error::$1 :: $(grep -E '^docuflow_(jobs_total|metrics_redis_up|queue_depth)' metrics.txt | tr '\n' ' ' | cut -c1-900)"; exit 1; }
+          grep -q 'route="/api/v1/documents/{document_id}/annotations"' metrics.txt || fail "no annotation route label"
+          grep -qE '^docuflow_jobs_total\{.*state="SUCCESS"' metrics.txt || fail "no successful jobs recorded"
+          code=$(curl -s -o /dev/null -w '%{http_code}' localhost:8000/metrics)
+          [ "$code" = 404 ] || fail "unauthenticated /metrics answered $code"
       - name: Backup, restore into a fresh database, compare
         env:
           PGPASSWORD: docuflow
@@ -201,7 +203,9 @@ jobs:
             postgresql://docuflow:docuflow@localhost:5432/docuflow_restore
       - name: Logs
         if: always()
-        run: tail -n 60 api.log worker.log || true
+        run: |
+          tail -n 60 api.log worker.log || true
+          grep -iE "error|metrics_record_failed" worker.log | head -5 | while read -r line; do echo "::warning::worker: ${line:0:300}"; done || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

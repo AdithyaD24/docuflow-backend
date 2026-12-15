@@ -20,6 +20,28 @@ variable "certificate_arn" {
   default     = ""
 }
 variable "alb_dns_name" { type = string }
+variable "documents_origin" {
+  description = "https:// origin of the documents bucket (presigned PDF ranges, thumbnails)."
+  type        = string
+}
+
+locals {
+  # Same policy as the frontend's nginx image (docuflow-frontend infra/nginx, spec §11).
+  csp = join("; ", [
+    "default-src 'self'",
+    "script-src 'self' 'wasm-unsafe-eval'",
+    "worker-src 'self' blob:",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: ${var.documents_origin}",
+    "font-src 'self' data:",
+    "connect-src 'self' ${var.documents_origin}",
+    "frame-src blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ])
+}
 
 resource "aws_s3_bucket" "site" {
   bucket_prefix = "${var.name}-web-"
@@ -47,6 +69,10 @@ data "aws_cloudfront_origin_request_policy" "all_viewer" { name = "Managed-AllVi
 resource "aws_cloudfront_response_headers_policy" "security" {
   name = "${var.name}-security"
   security_headers_config {
+    content_security_policy {
+      content_security_policy = local.csp
+      override                = true
+    }
     strict_transport_security {
       access_control_max_age_sec = 63072000
       include_subdomains         = true
@@ -61,6 +87,13 @@ resource "aws_cloudfront_response_headers_policy" "security" {
     referrer_policy {
       referrer_policy = "strict-origin-when-cross-origin"
       override        = true
+    }
+  }
+  custom_headers_config {
+    items {
+      header   = "Permissions-Policy"
+      value    = "camera=(), microphone=(), geolocation=()"
+      override = true
     }
   }
 }

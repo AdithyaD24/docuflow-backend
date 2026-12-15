@@ -17,7 +17,7 @@ on:
         options: [staging, production]
         default: staging
       ref:
-        description: Git SHA to deploy (default: latest main)
+        description: "Git SHA to deploy (default: latest main)"
         required: false
 
 permissions:

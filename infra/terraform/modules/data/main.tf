@@ -213,3 +213,4 @@ output "db_master_secret_arn" { value = aws_db_instance.this.master_user_secret[
 output "redis_address" { value = aws_elasticache_replication_group.this.primary_endpoint_address }
 output "documents_bucket" { value = aws_s3_bucket.documents.bucket }
 output "documents_bucket_arn" { value = aws_s3_bucket.documents.arn }
+output "documents_origin" { value = "https://${aws_s3_bucket.documents.bucket_regional_domain_name}" }

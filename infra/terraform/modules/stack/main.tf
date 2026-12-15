@@ -100,11 +100,12 @@ module "app" {
 }
 
 module "frontend" {
-  source          = "../frontend"
-  name            = var.name
-  aliases         = var.frontend_aliases
-  certificate_arn = var.frontend_certificate_arn
-  alb_dns_name    = module.app.alb_dns_name
+  source           = "../frontend"
+  name             = var.name
+  aliases          = var.frontend_aliases
+  certificate_arn  = var.frontend_certificate_arn
+  alb_dns_name     = module.app.alb_dns_name
+  documents_origin = module.data.documents_origin
 }
 
 module "alarms" {

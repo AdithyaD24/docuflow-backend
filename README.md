@@ -10,7 +10,7 @@ The React SPA lives in the separate **docuflow-frontend** repository.
 Redis 7 · Celery 5 · S3 (RustFS locally) · ClamAV · PyMuPDF · pikepdf/qpdf · ocrmypdf + Tesseract · Anthropic Claude ·
 structlog · Prometheus · OpenTelemetry · Sentry · Terraform (AWS)
 
-![Viewer with annotations, comments and the AI assistant](https://raw.githubusercontent.com/AdithyaD24/docuflow-frontend/main/docs/screenshots/viewer.png)
+![The viewer with the AI assistant answering with page citations](https://raw.githubusercontent.com/AdithyaD24/docuflow-frontend/main/docs/screenshots/ai.png)
 
 ## Architecture
 
@@ -51,7 +51,7 @@ flowchart LR
 | Screen | |
 |---|---|
 | Library | ![Library](https://raw.githubusercontent.com/AdithyaD24/docuflow-frontend/main/docs/screenshots/library.png) |
-| AI assistant with cited answer | ![AI](https://raw.githubusercontent.com/AdithyaD24/docuflow-frontend/main/docs/screenshots/ai.png) |
+| Viewer with annotation tools and comments | ![Viewer](https://raw.githubusercontent.com/AdithyaD24/docuflow-frontend/main/docs/screenshots/viewer.png) |
 | Fill & Sign | ![Fill and sign](https://raw.githubusercontent.com/AdithyaD24/docuflow-frontend/main/docs/screenshots/fillsign.png) |
 
 ## Operations
