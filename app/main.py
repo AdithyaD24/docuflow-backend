@@ -9,13 +9,14 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
-from app.api import health
+from app.api import health, metrics
 from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
+from app.core.metrics import MetricsMiddleware
 from app.core.middleware import RequestContextMiddleware, SecurityHeadersMiddleware
-from app.core.observability import init_sentry
+from app.core.observability import init_sentry, init_tracing
 from app.core.redis import close_redis
 from app.db.session import dispose_engines
 
@@ -61,10 +62,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.add_middleware(SecurityHeadersMiddleware, hsts=settings.is_production)
     app.add_middleware(RequestContextMiddleware)
+    app.add_middleware(MetricsMiddleware, skip=("/metrics", "/health/live", "/health/ready"))
 
     register_exception_handlers(app)
     app.include_router(health.router)
+    app.include_router(metrics.router)
     app.include_router(api_router, prefix=settings.api_v1_prefix)
+    init_tracing(settings, component="api", app=app)
     return app
 
 

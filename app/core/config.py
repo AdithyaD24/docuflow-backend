@@ -138,6 +138,21 @@ class Settings(BaseSettings):
     # ---------------------------------------------------------------- observability
     sentry_dsn: str | None = None
     otel_exporter_otlp_endpoint: str | None = None
+    otel_sample_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
+    # Bearer token for GET /metrics; unset = the endpoint answers 404 (D-070).
+    metrics_token: SecretStr | None = None
+
+    @field_validator(
+        "s3_endpoint_url",
+        "s3_public_endpoint_url",
+        "s3_access_key_id",
+        "s3_secret_access_key",
+        mode="before",
+    )
+    @classmethod
+    def _blank_is_none(cls, v: object) -> object:
+        # In AWS these are set to "" so the SDK uses real S3 and the task role (D-071).
+        return None if isinstance(v, str) and not v.strip() else v
 
     @field_validator("cors_allow_origins", mode="before")
     @classmethod

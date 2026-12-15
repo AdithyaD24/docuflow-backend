@@ -1,0 +1,93 @@
+name: Deploy
+
+# Staging deploys after CI passes on main; production is a manual promotion of a tested SHA.
+# Everything AWS-specific comes from the GitHub environment's variables (Terraform outputs,
+# see docs/runbooks/deploy.md). Until AWS_DEPLOY_ROLE_ARN is set the job is skipped, so the
+# pipeline is safe to merge before the cloud account exists.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [staging, production]
+        default: staging
+      ref:
+        description: Git SHA to deploy (default: latest main)
+        required: false
+
+permissions:
+  contents: read
+  id-token: write # OIDC: short-lived AWS credentials, no stored keys
+
+concurrency:
+  group: deploy-${{ inputs.environment || 'staging' }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to ${{ inputs.environment || 'staging' }}
+    if: >-
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.environment || 'staging' }}
+      url: ${{ vars.APP_URL }}
+    env:
+      SHA: ${{ inputs.ref || github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - name: Is AWS configured for this environment?
+        id: configured
+        run: |
+          if [ -z "${{ vars.AWS_DEPLOY_ROLE_ARN }}" ]; then
+            echo "::notice::AWS_DEPLOY_ROLE_ARN is not set for this environment; skipping deploy (docs/runbooks/deploy.md)."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.configured.outputs.ok == 'true'
+        with:
+          ref: ${{ env.SHA }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        if: steps.configured.outputs.ok == 'true'
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@v2
+        if: steps.configured.outputs.ok == 'true'
+      - uses: docker/setup-buildx-action@v3
+        if: steps.configured.outputs.ok == 'true'
+      - name: Build and push the image (tagged with the commit)
+        if: steps.configured.outputs.ok == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/backend.Dockerfile
+          push: true
+          tags: ${{ vars.ECR_REPOSITORY_URL }}:${{ env.SHA }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true
+      - name: Migrate, then roll out every service
+        if: steps.configured.outputs.ok == 'true'
+        env:
+          IMAGE: ${{ vars.ECR_REPOSITORY_URL }}:${{ env.SHA }}
+          CLUSTER: ${{ vars.ECS_CLUSTER }}
+          SERVICES: ${{ vars.ECS_SERVICES }}
+          MIGRATE_TASK: ${{ vars.MIGRATE_TASK_DEFINITION }}
+          SUBNETS: ${{ vars.PRIVATE_SUBNET_IDS }}
+          SECURITY_GROUP: ${{ vars.APP_SECURITY_GROUP_ID }}
+        run: scripts/deploy_ecs.sh
+      - name: Smoke test
+        if: steps.configured.outputs.ok == 'true'
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS "${{ vars.APP_URL }}/health/ready" && exit 0
+            sleep 10
+          done
+          echo "::error::${{ vars.APP_URL }}/health/ready is not green"; exit 1

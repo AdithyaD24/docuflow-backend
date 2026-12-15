@@ -6,16 +6,18 @@ Locally a single worker consumes every queue (see docker-compose.yml).
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from celery import Celery, Task
 from celery.schedules import crontab
-from celery.signals import setup_logging, worker_process_init
+from celery.signals import setup_logging, task_postrun, task_prerun, worker_process_init
 from kombu import Queue
 
 from app.core.config import get_settings
 from app.core.logging import configure_logging
-from app.core.observability import init_sentry
+from app.core.metrics import WorkerStats
+from app.core.observability import init_sentry, init_tracing
 from app.worker.errors import TransientError
 
 
@@ -104,6 +106,32 @@ def _setup_logging(**_: Any) -> None:
 @worker_process_init.connect
 def _init_worker(**_: Any) -> None:
     init_sentry(get_settings(), component="worker")
+    init_tracing(get_settings(), component="worker")
+
+
+# Task timing for /metrics (spec §14): started-at per task id, written to Redis on finish.
+_started: dict[str, float] = {}
+_stats: WorkerStats | None = None
+
+
+@task_prerun.connect
+def _task_started(task_id: str | None = None, **_: Any) -> None:
+    if task_id:
+        _started[task_id] = time.monotonic()
+
+
+@task_postrun.connect
+def _task_finished(
+    task_id: str | None = None, task: Any = None, state: str | None = None, **_: Any
+) -> None:
+    global _stats  # noqa: PLW0603 — one Redis client per worker process
+    started = _started.pop(task_id, None) if task_id else None
+    if started is None or get_settings().celery_task_always_eager:
+        return
+    if _stats is None:
+        _stats = WorkerStats.from_url(str(get_settings().redis_url))
+    name = str(getattr(task, "name", "unknown"))
+    _stats.record_task(name, state or "UNKNOWN", time.monotonic() - started)
 
 
 celery_app = create_celery()

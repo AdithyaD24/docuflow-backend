@@ -36,3 +36,14 @@ def test_is_production(env: Environment, prod: bool) -> None:
 
 def test_secrets_not_in_repr() -> None:
     assert "minioadmin" not in repr(Settings())
+
+
+def test_blank_s3_settings_mean_aws_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("S3_ENDPOINT_URL", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"):
+        monkeypatch.setenv(key, "")
+    monkeypatch.setenv("S3_PUBLIC_ENDPOINT_URL", " ")
+    s = Settings()
+    assert s.s3_endpoint_url is None
+    assert s.s3_public_endpoint_url is None
+    assert s.s3_access_key_id is None
+    assert s.s3_secret_access_key is None

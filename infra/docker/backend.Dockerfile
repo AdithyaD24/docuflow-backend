@@ -13,6 +13,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 COPY app ./app
 COPY alembic ./alembic
 COPY alembic.ini README.md ./
+COPY infra/docker/gunicorn.conf.py ./infra/docker/gunicorn.conf.py
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
 
@@ -33,5 +34,4 @@ USER app
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
     CMD curl -fsS http://localhost:8000/health/live || exit 1
-CMD ["gunicorn", "app.main:app", "-k", "uvicorn.workers.UvicornWorker", \
-     "--bind", "0.0.0.0:8000", "--workers", "2", "--graceful-timeout", "30", "--access-logfile", "-"]
+CMD ["gunicorn", "-c", "infra/docker/gunicorn.conf.py", "app.main:app"]

@@ -715,3 +715,87 @@ whole office. Over the limit, requests get 429 with `Retry-After`.
   annotated or redacted automatically (spec §10).
 - **Activity:** AI jobs appear in the document's activity feed. Chat questions don't, so
   collaborators never see what someone asked.
+
+## Phase 10 — Production hardening (2026-12-15)
+
+### D-070 `/metrics` is closed by default
+- **Access:** Prometheus metrics show route names, traffic volume and queue backlogs.
+  `/metrics` (API and realtime) answers 404 unless `METRICS_TOKEN` is set. When it is set,
+  the scrape needs `Authorization: Bearer <token>`, compared in constant time. A wrong or
+  missing token also gets 404, so the endpoint's existence isn't revealed.
+- **Public ALB:** it also returns 404 for `/metrics`, so scraping happens inside the VPC.
+  Security wins over scrape convenience.
+- **Labels:** HTTP metrics use the route *template*. FastAPI 0.167 reports routes of included
+  routers without their prefix, so the middleware recovers the prefix from the request path.
+  Raw ids never become label values, which keeps cardinality bounded and avoids leaking ids.
+
+### D-071 Worker metrics go through Redis; blank S3 settings mean "real AWS"
+- **Worker metrics:** Celery tasks run in other processes and on other hosts. The
+  `task_prerun` / `task_postrun` signals add counts, total seconds and histogram buckets to
+  small Redis hashes. The API's collector turns them into a counter and a histogram when
+  scraped, and reads queue depth live with `LLEN` on the broker. This needs no push gateway
+  and no worker HTTP port. A Redis outage shows up as `docuflow_metrics_redis_up 0`, not as
+  a failed scrape.
+- **API processes:** gunicorn workers are aggregated with prometheus_client's multiprocess
+  mode (`infra/docker/gunicorn.conf.py`).
+- **S3 settings:** in AWS the tasks use their IAM role and real S3. Empty
+  `S3_ENDPOINT_URL` / `S3_ACCESS_KEY_ID` / … values now mean "unset", where before they
+  stayed as empty strings and boto failed.
+
+### D-072 Tracing is opt-in and joins API → Celery
+- **Turning it on:** OpenTelemetry starts only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and
+  the SDK is imported lazily.
+- **What's instrumented:** FastAPI is instrumented, with health and metrics probes excluded.
+  The Celery instrumentation runs in both the API (the producer) and the workers, so the
+  trace context travels in task headers and one trace covers the request and the job it
+  queued.
+- **Sampling:** parent-based, with a ratio (`OTEL_SAMPLE_RATIO`).
+- **Logs:** every log line gets `trace_id`.
+
+### D-073 The load test and the backup drill run in CI
+- **Why CI:** there is no staging account yet (see D-075), so the Phase 10 checks that can run
+  without one run on every push, against a real stack: Postgres, Redis, S3 (RustFS), the API
+  under gunicorn exactly as in the image, and a Celery worker.
+- **k6 (`loadtest/api.js`):**
+  - Covers document list, annotation list and create, and a full presigned upload.
+  - Thresholds: p95 under 300–500 ms per endpoint, under 1 % errors, and every ingest
+    finishing.
+  - Abuse rate limits are raised for this job only, because it measures capacity; the
+    limiters have their own unit tests.
+  - The `staging` profile ramps to 150 virtual users for a real environment.
+- **Metrics check:** after the run, CI checks that `/metrics` reports the annotation route
+  and successful jobs, and that it answers 404 without the token.
+- **Backup drill:** the database the load test filled is backed up with `scripts/backup.sh`,
+  restored into an empty database with `scripts/restore.sh` (checksum, empty-target guard,
+  Alembic head check), and compared table by table.
+- **Dependency audit:** `pip-audit` is now blocking (it was advisory until Phase 10).
+
+### D-074 Terraform: one stack module, two environments
+- **Layout:** `infra/terraform/modules/stack` composes the network, data, app, frontend and
+  alarms modules. `envs/staging` and `envs/production` differ only in inputs:
+  - production gets Multi-AZ RDS and Redis, one NAT per AZ, and deletion protection;
+  - staging gets a single NAT and smaller instances.
+- **Choices:**
+  - The SPA and API share one CloudFront origin (`/api/*`, `/ws` → ALB). Cookies stay
+    first-party, and the SPA's CSP needs no third-party origins.
+  - ClamAV runs as a sidecar of the PDF workers.
+  - RDS generates and rotates its own master password.
+  - App secrets are a single Secrets Manager JSON secret that an operator fills, never
+    Terraform state.
+  - S3 documents are versioned, KMS-encrypted, TLS-only, and move to IA after 30 days.
+  - ECR tags are immutable.
+- **Deploying:** GitHub Actions deploys through an OIDC role limited to `main` or the GitHub
+  environment, with no stored AWS keys.
+- **Checked on every push:** CI runs `terraform fmt` and `terraform validate` for both
+  environments.
+
+### D-075 Staging deploy is wired but waits for an AWS account
+- **What's wired:** the `Deploy` workflow builds an immutable SHA-tagged image, runs
+  migrations as a one-off task (a failure stops the rollout), updates every service with the
+  circuit breaker on, and smoke-tests `/health/ready`.
+- **Why it's waiting:** it needs an AWS account, certificates and DNS. No credentials exist
+  for this project, and creating cloud resources costs money, so that is the owner's call.
+- **Until then:** while `AWS_DEPLOY_ROLE_ARN` is unset, the job skips with a notice instead of
+  failing.
+- **Status:** the Phase 10 acceptance item "staging deployed from CI" stays open until the
+  steps in `docs/runbooks/deploy.md` are done. Everything else in Phase 10 is verified in CI.

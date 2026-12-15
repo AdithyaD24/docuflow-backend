@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+region                   = "eu-west-1"
+api_certificate_arn      = "arn:aws:acm:eu-west-1:123456789012:certificate/..."
+app_url                  = "https://staging.docuflow.example.com"
+frontend_aliases         = ["staging.docuflow.example.com"]
+frontend_certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/..."
+alarm_email              = "oncall@example.com"
+ai_enabled               = false

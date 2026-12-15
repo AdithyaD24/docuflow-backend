@@ -38,12 +38,23 @@ def redact_sensitive(_: Any, __: str, event_dict: EventDict) -> EventDict:
     return event_dict
 
 
+def add_trace_id(_: Any, __: str, event_dict: EventDict) -> EventDict:
+    """Attach the current OpenTelemetry trace id so log lines link to their trace."""
+    from opentelemetry import trace  # noqa: PLC0415 — cheap; keeps import order simple
+
+    ctx = trace.get_current_span().get_span_context()
+    if ctx.is_valid:
+        event_dict.setdefault("trace_id", format(ctx.trace_id, "032x"))
+    return event_dict
+
+
 def configure_logging(level: str = "INFO", *, json_logs: bool = True) -> None:
     shared: list[Processor] = [
         structlog.contextvars.merge_contextvars,
         structlog.stdlib.add_log_level,
         structlog.stdlib.add_logger_name,
         structlog.processors.TimeStamper(fmt="iso", utc=True),
+        add_trace_id,
         redact_sensitive,
         structlog.processors.StackInfoRenderer(),
     ]

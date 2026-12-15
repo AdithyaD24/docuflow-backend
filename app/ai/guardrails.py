@@ -18,6 +18,7 @@ from redis.exceptions import RedisError
 from app.core.ai_quota import TTL_SECONDS, month, user_key, workspace_key
 from app.core.config import get_settings
 from app.core.logging import get_logger
+from app.core.metrics import AI_TOKENS_KEY
 
 log = get_logger(__name__)
 
@@ -36,6 +37,7 @@ def record_usage(user_id: uuid.UUID, workspace_id: uuid.UUID, tokens: int) -> No
             for key in (user_key(user_id, period), workspace_key(workspace_id, period)):
                 pipe.incrby(key, tokens)
                 pipe.expire(key, TTL_SECONDS)
+            pipe.incrby(AI_TOKENS_KEY, tokens)  # all-time total for /metrics
             pipe.execute()
     except RedisError:
         log.warning("ai_usage_record_failed", tokens=tokens)

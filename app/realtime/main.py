@@ -11,7 +11,8 @@ import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, WebSocket
+from fastapi import FastAPI, Header, Response, WebSocket
+from prometheus_client import Gauge
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from starlette.websockets import WebSocketDisconnect
@@ -19,6 +20,7 @@ from starlette.websockets import WebSocketDisconnect
 from app import __version__
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging, get_logger
+from app.core.metrics import authorized, registry, render
 from app.core.observability import init_sentry
 from app.core.redis import close_redis, get_redis
 from app.db.session import dispose_engines, get_async_sessionmaker
@@ -36,6 +38,7 @@ from app.realtime.presence import PresenceStore
 from app.realtime.tickets import redeem_ticket
 
 log = get_logger(__name__)
+WS_CONNECTIONS = Gauge("docuflow_ws_connections", "Open realtime WebSocket connections")
 CLOSE_POLICY = 1008
 CLOSE_GOING_AWAY = 1001
 
@@ -121,6 +124,14 @@ def create_realtime_app(
         await app.state.redis.ping()
         return {"status": "ok"}
 
+    @app.get("/metrics", include_in_schema=False)
+    async def metrics(authorization: str | None = Header(default=None)) -> Response:
+        token = settings.metrics_token
+        if not authorized(authorization, token.get_secret_value() if token else None):
+            return Response(status_code=404)
+        body, content_type = render(registry())
+        return Response(body, media_type=content_type)
+
     @app.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket, ticket: str | None = None) -> None:
         # CORS does not cover WebSockets: refuse other sites' pages (cross-site WS hijacking).
@@ -142,7 +153,11 @@ def create_realtime_app(
             await websocket.close(code=CLOSE_UNAUTHORIZED, reason="invalid or expired ticket")
             return
         log.info("realtime_connected", user_id=str(identity.id))
-        await gateway.serve(StarletteSocket(websocket), identity)
+        WS_CONNECTIONS.inc()
+        try:
+            await gateway.serve(StarletteSocket(websocket), identity)
+        finally:
+            WS_CONNECTIONS.dec()
 
     return app
 

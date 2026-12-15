@@ -1,0 +1,39 @@
+# Prometheus alerting rules for DocuFlow (spec §14). Load with `rule_files:` in prometheus.yml.
+groups:
+  - name: docuflow
+    rules:
+      - alert: DocuflowHighErrorRate
+        expr: |
+          sum(rate(docuflow_http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(docuflow_http_requests_total[5m])), 1e-9) > 0.02
+        for: 10m
+        labels: { severity: page }
+        annotations:
+          summary: "More than 2% of API requests fail with 5xx"
+      - alert: DocuflowSlowApi
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(docuflow_http_request_duration_seconds_bucket[5m]))) > 1
+        for: 15m
+        labels: { severity: ticket }
+        annotations:
+          summary: "API p95 latency above 1 s"
+      - alert: DocuflowQueueBacklog
+        expr: docuflow_queue_depth > 100
+        for: 15m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Queue {{ $labels.queue }} has a backlog of {{ $value }} tasks"
+      - alert: DocuflowJobFailures
+        expr: |
+          sum by (task) (rate(docuflow_jobs_total{state="FAILURE"}[30m]))
+            / clamp_min(sum by (task) (rate(docuflow_jobs_total[30m])), 1e-9) > 0.1
+        for: 30m
+        labels: { severity: ticket }
+        annotations:
+          summary: "More than 10% of {{ $labels.task }} tasks fail"
+      - alert: DocuflowMetricsBlind
+        expr: docuflow_metrics_redis_up == 0
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: "Worker metrics can't be read from Redis"

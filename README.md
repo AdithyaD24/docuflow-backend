@@ -7,7 +7,58 @@ API, realtime gateway and background workers for **DocuFlow**, a web PDF collabo
 The React SPA lives in the separate **docuflow-frontend** repository.
 
 **Stack:** Python 3.12 · FastAPI · SQLAlchemy 2 (async) + Alembic · PostgreSQL 16 (pgvector, pg_trgm) ·
-Redis 7 · Celery 5 · S3 (RustFS locally) · ClamAV · PyMuPDF · pikepdf/qpdf · ocrmypdf + Tesseract · structlog · Sentry
+Redis 7 · Celery 5 · S3 (RustFS locally) · ClamAV · PyMuPDF · pikepdf/qpdf · ocrmypdf + Tesseract · Anthropic Claude ·
+structlog · Prometheus · OpenTelemetry · Sentry · Terraform (AWS)
+
+![Viewer with annotations, comments and the AI assistant](https://raw.githubusercontent.com/AdithyaD24/docuflow-frontend/main/docs/screenshots/viewer.png)
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    SPA[React SPA<br/>PDF.js viewer]
+  end
+  SPA -- HTTPS /api --> CF[CloudFront]
+  SPA -- WSS /ws --> CF
+  SPA -- presigned PUT/GET --> S3[(S3 documents<br/>versioned)]
+  CF -- static assets --> WEB[(S3 SPA bucket)]
+  CF --> ALB[ALB]
+  ALB -- /api --> API[API<br/>FastAPI + gunicorn]
+  ALB -- /ws --> RT[Realtime gateway<br/>WebSockets]
+  API --> PG[(Postgres 16<br/>pgvector, pg_trgm)]
+  API --> R[(Redis<br/>cache, pub/sub, broker)]
+  API -- enqueue --> R
+  RT -- pub/sub --> R
+  R -- tasks --> W1[worker-pdf<br/>ingest, page ops<br/>+ ClamAV sidecar]
+  R -- tasks --> W2[worker-ocr<br/>ocrmypdf]
+  R -- tasks --> W3[worker-ai<br/>Claude, embeddings]
+  W1 & W2 & W3 --> PG
+  W1 & W2 & W3 --> S3
+  W1 & W2 & W3 -- events --> R
+  W3 -- HTTPS --> LLM[Anthropic API]
+  BEAT[beat<br/>housekeeping] --> R
+  API & RT & W1 -. metrics, traces .-> OBS[Prometheus / Grafana<br/>OTel collector, Sentry]
+```
+
+- The request path never touches PyMuPDF, OCR or an LLM: the API enqueues a job and returns
+  `202 {job_id}`, workers publish progress to Redis, and the realtime gateway pushes it to
+  the browser.
+- File bytes go browser ↔ S3 through presigned URLs only.
+- Chat answers come from the AI worker through a Redis Stream, relayed to the browser as SSE
+  (D-068).
+
+| Screen | |
+|---|---|
+| Library | ![Library](https://raw.githubusercontent.com/AdithyaD24/docuflow-frontend/main/docs/screenshots/library.png) |
+| AI assistant with cited answer | ![AI](https://raw.githubusercontent.com/AdithyaD24/docuflow-frontend/main/docs/screenshots/ai.png) |
+| Fill & Sign | ![Fill and sign](https://raw.githubusercontent.com/AdithyaD24/docuflow-frontend/main/docs/screenshots/fillsign.png) |
+
+## Operations
+
+- **Runbooks:** [deploy](docs/runbooks/deploy.md), [backup & restore](docs/runbooks/backup-restore.md), [observability](docs/runbooks/observability.md).
+- **Infrastructure:** [`infra/terraform`](infra/terraform) (AWS), [`infra/grafana`](infra/grafana) (dashboard and alerts).
+- **Load test:** [`loadtest/api.js`](loadtest/api.js) (k6). CI runs it on every push; for a real environment run `k6 run -e BASE_URL=https://… -e PROFILE=staging loadtest/api.js`.
 
 ## Status
 
@@ -23,7 +74,7 @@ Redis 7 · Celery 5 · S3 (RustFS locally) · ClamAV · PyMuPDF · pikepdf/qpdf 
 | 7 | Sharing by email with roles (invitations claimed on email verification), share links (password, expiry, revoke, read-only guests), permanent redaction (history purged), AES-256 password-protected export, activity feeds, per-user rate limits, audit events | ✅ |
 | 8 | AcroForm fields read by the worker per version, form values saved per document and written into exports (baked when flattening), saved drawn/typed signatures placed as vector annotations and burned into exports, OCR (ocrmypdf + Tesseract, automatic for scans) as a versioned job, global search over names (trigram) and page text (FTS) with snippets and highlight offsets, filtered by permission in SQL | ✅ |
 | 9 | AI behind a feature flag (the app works with it off): provider layer (Anthropic Claude by default, a fake for tests/demos), lazy page-aware indexing with optional Voyage embeddings, hybrid retrieval (FTS + pgvector, RRF), summaries and field extraction cached per version + prompt, chat answers streamed over SSE with grounded page citations, PII redaction suggestions located on the page for review, monthly token quotas and per-user rate limits | ✅ |
-| 10 | See spec §16 | — |
+| 10 | Prometheus metrics (HTTP by route template, jobs, queue depth, AI tokens, WebSockets) + Grafana dashboard and alert rules, OpenTelemetry tracing API → Celery, k6 load test and backup → restore drill run in CI, Terraform for AWS (ECS Fargate, RDS, ElastiCache, S3, CloudFront, alarms, GitHub OIDC), deploy pipeline, runbooks | ✅ (staging deploy waits for an AWS account, D-075) |
 
 ## Realtime protocol (Phase 5)
 
@@ -43,7 +94,7 @@ over 4 KB, 1013 too slow to keep up, 1008 foreign Origin. Messages are `{v: 1, t
 
 | Process | Command | Port |
 |---|---|---|
-| api | `gunicorn app.main:app -k uvicorn.workers.UvicornWorker` | 8000 |
+| api | `gunicorn -c infra/docker/gunicorn.conf.py app.main:app` | 8000 |
 | realtime | `uvicorn app.realtime.main:app` | 8001 |
 | worker | `celery -A app.worker worker -Q <ingest\|pdf_ops\|ocr\|ai\|default>` | — |
 | beat | `celery -A app.worker beat` | — |
@@ -85,7 +136,9 @@ app/
   realtime/          WebSocket gateway (separate process)
   worker/            Celery app + one task module per queue
 alembic/             migrations
-infra/               Dockerfile, Postgres/MinIO init
+infra/               Dockerfile + gunicorn config, Postgres init, Terraform, Grafana
+loadtest/            k6 load test
+scripts/             seed, backup/restore, deploy, CI helpers
 tests/unit           fast, no services
 tests/integration    real Postgres (TEST_DATABASE_URL)
 ```
