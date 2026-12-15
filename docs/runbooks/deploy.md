@@ -75,15 +75,35 @@ Until `AWS_DEPLOY_ROLE_ARN` is set, the Deploy workflows skip with a notice.
   `alembic downgrade` (every migration is reversible) as a one-off task, and only after
   reading what the downgrade drops.
 
-## Single host (demo)
+## Single server (`docker-compose.prod.yml`)
 
-- **Setup:** one EC2 instance (t3.large, Docker installed) running `docker compose` from this
-  repository, with these environment changes:
-  - `ENVIRONMENT=staging`;
-  - a real `JWT_SECRET`;
-  - `FRONTEND_URL` and `CORS_ALLOW_ORIGINS` set to the host's URL;
-  - `S3_PUBLIC_ENDPOINT_URL` set to a public name for the S3 container.
-- **TLS:** put Caddy or nginx with Let's Encrypt in front.
-- **The SPA:** build it with `npm run build` and serve `dist/` from the same reverse proxy,
-  with `/api` and `/ws` proxied to ports 8000 and 8001.
-- **Backups:** run `scripts/backup.sh` from cron, using `BACKUP_S3_URI`.
+The whole app runs on one Linux server with Docker. A free-tier VM works; 4 vCPU and 8 GB of
+RAM or more is recommended. Caddy is the only service with public ports, and it gets HTTPS
+certificates from Let's Encrypt automatically. CI starts this same stack on every push: the
+`Single-server stack` job checks the SPA and its CSP, register and login over HTTPS, and
+browser-upload CORS on the storage host.
+
+1. **DNS:** point two names at the server's public IP, for example `docuflow.example.com`
+   for the app and `files.docuflow.example.com` for storage. Open ports 80 and 443 in the
+   firewall.
+2. **Install and start:**
+   ```bash
+   git clone https://github.com/AdithyaD24/docuflow-backend.git
+   git clone https://github.com/AdithyaD24/docuflow-frontend.git
+   cd docuflow-backend
+   cp .env.production.example .env.production   # fill in domains, passwords, SMTP
+   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+   ```
+3. **Check it:** open `https://<DOMAIN>` and register. The verification email goes through
+   your SMTP provider (`SMTP_SECURITY=starttls` with a username and password for SendGrid,
+   SES, Mailgun and similar).
+4. **Update:**
+   ```bash
+   git pull                            # in both repositories
+   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+   ```
+   Migrations run automatically, in the `migrate` service, before the API starts.
+5. **Backups:** from cron, run `scripts/backup.sh` against the database. The script needs the
+   Postgres 16 client tools, for example
+   `docker compose -f docker-compose.prod.yml exec postgres pg_dump ...`. Also copy the
+   `s3data` volume, or sync the bucket, somewhere off the server.

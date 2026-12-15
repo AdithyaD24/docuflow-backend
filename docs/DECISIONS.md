@@ -801,3 +801,20 @@ whole office. Over the limit, requests get 429 with `Retry-After`.
   failing.
 - **Status:** the Phase 10 acceptance item "staging deployed from CI" stays open until the
   steps in `docs/runbooks/deploy.md` are done. Everything else in Phase 10 is verified in CI.
+
+### D-076 Single-server production stack; SMTP with TLS and login
+- **Why:** AWS (D-074) costs money. `docker-compose.prod.yml` runs the whole app on one
+  server: Postgres, Redis, RustFS, ClamAV, the migrations, the API under gunicorn, realtime,
+  one worker for every queue, beat, the frontend's nginx image, and Caddy. Only Caddy
+  publishes ports. It gets Let's Encrypt certificates for the app's domain and for a second
+  storage domain, because presigned URLs are signed for the host the browser calls, so
+  storage needs its own public name.
+- **Same image as AWS:** the stack runs with `ENVIRONMENT=production`, so the same safety
+  checks apply: a real JWT secret, ClamAV on, no fake AI.
+- **Proven in CI on every push:** a job builds both images, starts the stack with `localhost`
+  names (Caddy's local CA), and checks the SPA's CSP, register and login over HTTPS, and the
+  storage CORS preflight from the app's origin.
+- **Email:** the mailer previously spoke only plain SMTP, which works with Mailpit but not
+  with hosted providers. `SMTP_SECURITY` (`none` / `starttls` / `ssl`), `SMTP_USERNAME` and
+  `SMTP_PASSWORD` add TLS (always certificate-verified) and login.
+

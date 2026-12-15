@@ -117,6 +117,11 @@ make test-integration    # migration round-trip against compose Postgres
 
 Copy `.env.example` to `.env`; every setting is documented there.
 
+**One server, with HTTPS** (for example a free-tier VM): fill in `.env.production` from
+`.env.production.example`, then run `make prod`. This starts `docker-compose.prod.yml`: every
+backend service, the frontend's nginx image and Caddy, which gets Let's Encrypt certificates
+automatically. See [docs/runbooks/deploy.md](docs/runbooks/deploy.md#single-server-docker-composeprodyml).
+
 ## Layout
 
 ```

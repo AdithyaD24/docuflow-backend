@@ -3,7 +3,7 @@ SHELL := /bin/bash
 COMPOSE := docker compose
 UV := uv run
 
-.PHONY: help install dev dev-all down logs ps migrate revision downgrade test test-unit test-integration \
+.PHONY: help install dev dev-all prod prod-logs down logs ps migrate revision downgrade test test-unit test-integration \
         cov lint fmt typecheck check seed fixtures worker shell clean
 
 help: ## Show targets
@@ -25,6 +25,12 @@ dev-all: ## Backend stack + the frontend dev server (needs ../docuflow-frontend)
 	@test -f .env || cp .env.example .env
 	$(COMPOSE) --profile frontend up -d --build
 	@echo "App      http://localhost:5173   (make seed for demo data)"
+
+prod: ## Single-server production stack (needs .env.production; see docs/runbooks/deploy.md)
+	$(COMPOSE) -f docker-compose.prod.yml --env-file .env.production up -d --build
+
+prod-logs: ## Tail the production stack's logs
+	$(COMPOSE) -f docker-compose.prod.yml --env-file .env.production logs -f --tail=100
 
 down: ## Stop the stack
 	$(COMPOSE) down

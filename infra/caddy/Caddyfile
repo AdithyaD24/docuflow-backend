@@ -1,0 +1,18 @@
+# TLS front for docker-compose.prod.yml. Real domain names get Let's Encrypt certificates
+# automatically (no account or email needed); "localhost" names get certificates from
+# Caddy's local CA (used by CI to test the stack).
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:8080
+}
+
+# Object storage for presigned URLs (PDF range reads, thumbnails, direct uploads).
+# Requests are signed for this host name, so it is proxied unchanged.
+{$S3_DOMAIN} {
+	request_body {
+		max_size 250MB
+	}
+	reverse_proxy s3:9000 {
+		header_up Host {host}
+	}
+}

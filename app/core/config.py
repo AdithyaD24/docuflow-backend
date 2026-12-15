@@ -107,6 +107,10 @@ class Settings(BaseSettings):
     smtp_host: str = "localhost"
     smtp_port: int = 1025
     smtp_from: str = "DocuFlow <no-reply@docuflow.local>"
+    # Hosted providers (SES, SendGrid, Gmail...) need TLS and a login; Mailpit needs neither.
+    smtp_security: Literal["none", "starttls", "ssl"] = "none"
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
 
     # ---------------------------------------------------------------- AI (spec §10)
     ai_enabled: bool = False

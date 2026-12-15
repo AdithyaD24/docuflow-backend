@@ -223,6 +223,56 @@ jobs:
             k6-summary.json
             metrics.txt
 
+  compose-prod:
+    name: Single-server stack (docker-compose.prod.yml)
+    runs-on: ubuntu-latest
+    needs: [lint]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: AdithyaD24/docuflow-frontend
+          path: frontend-src
+      - name: Settings for a localhost run (Caddy's local CA instead of Let's Encrypt)
+        run: |
+          cat > .env.production <<EOF
+          DOMAIN=localhost
+          S3_DOMAIN=files.localhost
+          POSTGRES_PASSWORD=$(openssl rand -hex 16)
+          S3_ACCESS_KEY=docuflow
+          S3_SECRET_KEY=$(openssl rand -hex 16)
+          JWT_SECRET=$(openssl rand -hex 32)
+          SMTP_HOST=localhost
+          FRONTEND_DIR=./frontend-src
+          EOF
+      - name: Build and start
+        run: docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+      - name: The app answers over HTTPS through Caddy -> nginx -> API
+        run: |
+          ok() { curl -sk --resolve localhost:443:127.0.0.1 --resolve files.localhost:443:127.0.0.1 "$@"; }
+          for i in $(seq 1 90); do
+            [ "$(ok -o /dev/null -w '%{http_code}' https://localhost/api/v1/openapi.json)" = 200 ] && break
+            sleep 2
+          done
+          fail() { echo "::error::$1"; docker compose -f docker-compose.prod.yml --env-file .env.production ps; exit 1; }
+          ok -D - -o page.html https://localhost/ | grep -qi "content-security-policy: default-src 'self'" || fail "SPA served without its CSP"
+          grep -q '<div id="root">' page.html || fail "SPA index.html not served"
+          code=$(ok -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+            -d '{"email":"ci@example.com","name":"CI","password":"compose prod check 1"}' https://localhost/api/v1/auth/register)
+          [ "$code" = 201 ] || fail "register answered $code"
+          code=$(ok -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+            -d '{"email":"ci@example.com","password":"compose prod check 1"}' https://localhost/api/v1/auth/login)
+          [ "$code" = 200 ] || fail "login answered $code"
+          ok -D - -o /dev/null -X OPTIONS https://files.localhost/docuflow-docs/x.pdf -H 'Origin: https://localhost' \
+            -H 'Access-Control-Request-Method: PUT' | grep -qi 'access-control-allow-origin: https://localhost' \
+            || fail "storage does not accept browser uploads from the app origin"
+          echo "single-server stack OK"
+      - name: Service status and logs
+        if: always()
+        run: |
+          docker compose -f docker-compose.prod.yml --env-file .env.production ps
+          docker compose -f docker-compose.prod.yml --env-file .env.production logs --tail 40 migrate api web caddy
+
   terraform:
     name: Terraform fmt & validate
     runs-on: ubuntu-latest

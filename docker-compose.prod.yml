@@ -1,0 +1,153 @@
+# DocuFlow on ONE server: the whole app with automatic HTTPS (docs/runbooks/deploy.md,
+# "Single host"). Fits a free-tier VM (4 vCPU / 8+ GB RAM recommended).
+#
+#   git clone .../docuflow-backend && git clone .../docuflow-frontend   (side by side)
+#   cd docuflow-backend && cp .env.production.example .env.production   (fill it in)
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+#
+# Only Caddy is published (80/443). It gets Let's Encrypt certificates for DOMAIN (the app)
+# and S3_DOMAIN (presigned PDF downloads/uploads go from the browser straight to storage).
+# Everything else talks on the private compose network.
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: infra/docker/backend.Dockerfile
+  image: docuflow-backend:prod
+  env_file: .env.production
+  environment: &backend-env
+    ENVIRONMENT: production
+    LOG_JSON: "true"
+    DATABASE_URL: postgresql+psycopg://docuflow:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/docuflow
+    REDIS_URL: redis://redis:6379/0
+    CELERY_BROKER_URL: redis://redis:6379/1
+    CELERY_RESULT_BACKEND: redis://redis:6379/2
+    S3_ENDPOINT_URL: http://s3:9000
+    S3_PUBLIC_ENDPOINT_URL: https://${S3_DOMAIN:?set S3_DOMAIN}
+    S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY}
+    S3_SECRET_ACCESS_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY}
+    FRONTEND_URL: https://${DOMAIN:?set DOMAIN}
+    CORS_ALLOW_ORIGINS: https://${DOMAIN}
+    CLAMAV_ENABLED: "true"
+    CLAMAV_HOST: clamav
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    s3: { condition: service_started }
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: docuflow
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: docuflow
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U docuflow -d docuflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  s3:
+    image: rustfs/rustfs:1.0.7
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY}
+    volumes: [s3data:/data]
+    restart: unless-stopped
+
+  clamav:
+    image: clamav/clamav:stable
+    volumes: [clamavdb:/var/lib/clamav]
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    command: ["sh", "-c", "alembic upgrade head && python -m app.storage.bootstrap"]
+    restart: "no"
+
+  api:
+    <<: *backend
+    # Image default: gunicorn with infra/docker/gunicorn.conf.py.
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  realtime:
+    <<: *backend
+    command: ["uvicorn", "app.realtime.main:app", "--host", "0.0.0.0", "--port", "8001",
+              "--proxy-headers", "--forwarded-allow-ips", "*"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8001/health/live"]
+      interval: 30s
+      timeout: 5s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    <<: *backend
+    # One worker for every queue on a single host; raise --concurrency on bigger machines.
+    command: ["celery", "-A", "app.worker", "worker", "-Q", "ingest,pdf_ops,ocr,ai,default",
+              "--loglevel", "INFO", "--concurrency", "2"]
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  beat:
+    <<: *backend
+    command: ["celery", "-A", "app.worker", "beat", "--loglevel", "INFO",
+              "--schedule", "/tmp/celerybeat-schedule"]
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # The SPA (nginx). It proxies /api and /ws to the services above on the same origin.
+  web:
+    build:
+      context: ${FRONTEND_DIR:-../docuflow-frontend}
+      dockerfile: infra/docker/frontend.Dockerfile
+    image: docuflow-frontend:prod
+    environment:
+      API_UPSTREAM: http://api:8000
+      REALTIME_UPSTREAM: http://realtime:8001
+      S3_ORIGIN: https://${S3_DOMAIN}
+    depends_on: [api, realtime]
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DOMAIN: ${DOMAIN}
+      S3_DOMAIN: ${S3_DOMAIN}
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on: [web, s3]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+  s3data:
+  clamavdb:
+  caddydata:
+  caddyconfig:
