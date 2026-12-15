@@ -574,3 +574,62 @@ writes are limited per user too (`WRITE_RATE_LIMIT_PER_MINUTE`, default 600, far
 interactive use). This way one account can't starve the workers, and a NAT doesn't punish a
 whole office. Over the limit, requests get 429 with `Retry-After`.
 
+### D-062 Forms: fields per version, values per document
+- **Detection:** the worker reads AcroForm widgets with PyMuPDF whenever it stores a version,
+  at ingest and in every page operation, and keeps them in `form_fields` with rects in PDF
+  user space (the same coordinates as annotations, D-041). The API never opens the PDF.
+- **Values:** values go in `form_values`, keyed by `(document_id, field name)` and not by
+  version. They survive page operations and OCR as long as the names stay the same.
+- **Writing:** values are written into the file only on export, and baked into the page when
+  flattening. The stored versions stay exactly as uploaded.
+- **Validation:** `PUT /documents/{id}/form` merges values by name, and `null` clears a value.
+  Each value is checked against the field: the type, the choice options, `max_length`, and
+  read-only status. Every problem comes back in one 422.
+- **Permissions:** filling needs `document.sign` (editor and up), the same permission as the
+  "Fill & Sign" tools. Reading the form needs `document.read`.
+- **Older documents:** documents ingested before Phase 8 have no field rows until their next
+  version. We chose that over a backfill job.
+- **Tables:** `form_fields` and `form_values` aren't in spec §6. The model test lists them
+  explicitly.
+
+### D-063 OCR as a versioned job, automatic for scans
+- **Tool:** `ocrmypdf` with Tesseract, in `mode="skip"`, so only pages without text get a text
+  layer. The output is a plain PDF, not PDF/A, because PDF/A conversion can change how a page
+  looks.
+- **Pipeline:** the result goes through the same version pipeline as page operations. It's
+  sanitized again, text is extracted into `document_pages` and so into the generated
+  `text_tsv`, annotations carry over page for page, and `is_scanned` is recomputed. It runs on
+  the `ocr` queue with a 10/12-minute limit.
+- **Automatic OCR:** when ingest finds a scan (fewer than 25 characters per page), it queues
+  an OCR job owned by the document owner. That job is created in the same transaction that
+  marks the document ready. Turn this off with `OCR_AUTO_ON_INGEST`.
+- **Manual OCR:** editors can also run `POST /documents/{id}/ocr` with a validated Tesseract
+  language code. A strict regex keeps the code safe before it reaches a subprocess.
+- **Tesseract missing:** the job fails with `ocr_unavailable` instead of hanging. CI installs
+  Tesseract, so the end-to-end check, "a scanned PDF becomes searchable", runs there.
+
+### D-064 Signatures are vector data; image upload deferred
+- **Saved signatures:** drawn strokes (points in 0..1 of the box, so a signature can be
+  resized) or a typed name. They are small JSON in `signatures.data`, so `storage_key` is now
+  nullable, and there's a limit of 20 per person.
+- **Placing:** a placed signature is a `signature` annotation that copies the strokes or the
+  name. Deleting a saved signature never changes signed documents.
+- **Export:** signatures are always burned into the page content (drawn paths, or Times-Italic
+  text). An editable "signature" annotation would mean nothing.
+- **Image upload (deferred, security over the requirement):** a stamped image would need its
+  own pipeline before it enters PDFs: a malware scan, re-encoding to strip metadata and
+  polyglots, and size limits. Until that pipeline exists, people draw or type.
+- **Legal status:** these are visual signatures with an audit trail (spec §1 non-goals).
+  PAdES is out of scope.
+
+### D-065 Global search
+- **Names:** `word_similarity` (pg_trgm), so a typo in one word still matches, together with
+  an escaped `ILIKE` substring match.
+- **Page text:** `websearch_to_tsquery('simple', q)` against `document_pages.text_tsv` of each
+  document's current version, ranked with `ts_rank_cd`. Any input is valid syntax, so a query
+  never causes an error.
+- **Snippets:** `ts_headline` runs only on the top N rows. It marks matches with control
+  characters, which the API turns into `highlights` offsets over plain text. No HTML travels
+  in results, so the client can't render an injected tag.
+- **Permissions:** results are filtered by `accessible_documents()` inside the SQL (spec §13).
+  Scoping the search to a workspace requires membership; anything else gets 404.

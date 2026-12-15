@@ -6,11 +6,15 @@ No database or object storage here, so it's unit-testable with real PDFs and a f
 from __future__ import annotations
 
 import hashlib
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.db.uuid7 import uuid7
+from app.models.form import FormField
 from app.pdf.errors import PdfRejectedError
 from app.pdf.extract import ExtractResult, extract_pages
+from app.pdf.forms import FieldInfo, read_fields
 from app.pdf.sanitize import (
     MAGIC_SEARCH_BYTES,
     SanitizeLimits,
@@ -33,6 +37,7 @@ class Processed:
     size_bytes: int
     report: SanitizeReport
     extract: ExtractResult
+    fields: list[FieldInfo]
 
 
 def sha256_file(path: Path) -> str:
@@ -66,4 +71,27 @@ def sanitize_and_extract(src: Path, workdir: Path, *, limits: SanitizeLimits) ->
         size_bytes=out.stat().st_size,
         report=report,
         extract=extract_pages(out),
+        fields=read_fields(out),
     )
+
+
+def form_field_rows(version_id: uuid.UUID, fields: list[FieldInfo]) -> list[FormField]:
+    """ORM rows for a version's AcroForm widgets (added by the caller's session)."""
+    return [
+        FormField(
+            id=uuid7(),
+            version_id=version_id,
+            page_index=f.page_index,
+            name=f.name,
+            field_type=f.type,
+            rect=list(f.rect),
+            options=list(f.options),
+            export_value=f.export_value,
+            default_value=f.value,
+            read_only=f.read_only,
+            required=f.required,
+            multiline=f.multiline,
+            max_length=f.max_length,
+        )
+        for f in fields
+    ]

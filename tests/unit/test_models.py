@@ -32,10 +32,15 @@ SPEC_TABLES = {
     "activity_logs",
     "notifications",
 }
+# Tables added beyond the spec's data model, each with a decision record.
+EXTRA_TABLES = {
+    "form_fields",  # D-062
+    "form_values",  # D-062
+}
 
 
 def test_every_spec_table_is_modelled() -> None:
-    assert set(Base.metadata.tables) == SPEC_TABLES
+    assert set(Base.metadata.tables) == SPEC_TABLES | EXTRA_TABLES
 
 
 def test_ddl_compiles_for_postgres() -> None:

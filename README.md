@@ -7,7 +7,7 @@ API, realtime gateway and background workers for **DocuFlow**, a web PDF collabo
 The React SPA lives in the separate **docuflow-frontend** repository.
 
 **Stack:** Python 3.12 · FastAPI · SQLAlchemy 2 (async) + Alembic · PostgreSQL 16 (pgvector, pg_trgm) ·
-Redis 7 · Celery 5 · S3 (RustFS locally) · ClamAV · PyMuPDF · pikepdf/qpdf · structlog · Sentry
+Redis 7 · Celery 5 · S3 (RustFS locally) · ClamAV · PyMuPDF · pikepdf/qpdf · ocrmypdf + Tesseract · structlog · Sentry
 
 ## Status
 
@@ -21,7 +21,8 @@ Redis 7 · Celery 5 · S3 (RustFS locally) · ClamAV · PyMuPDF · pikepdf/qpdf 
 | 5 | WebSocket gateway (one-time tickets, permission-checked rooms, Redis pub/sub fan-out, heartbeats, resync), presence with live cursors, job progress streaming, notification inbox (`/notifications`), email for mentions and workspace invites | ✅ |
 | 6 | Page operations as versioned jobs (organize/rotate/reorder/delete/insert/compress/restore), merge/split/extract into new documents, annotations migrated across versions, export with native or flattened annotations, idempotency keys | ✅ |
 | 7 | Sharing by email with roles (invitations claimed on email verification), share links (password, expiry, revoke, read-only guests), permanent redaction (history purged), AES-256 password-protected export, activity feeds, per-user rate limits, audit events | ✅ |
-| 8–10 | See spec §16 | — |
+| 8 | AcroForm fields read by the worker per version, form values saved per document and written into exports (baked when flattening), saved drawn/typed signatures placed as vector annotations and burned into exports, OCR (ocrmypdf + Tesseract, automatic for scans) as a versioned job, global search over names (trigram) and page text (FTS) with snippets and highlight offsets, filtered by permission in SQL | ✅ |
+| 9–10 | See spec §16 | — |
 
 ## Realtime protocol (Phase 5)
 
@@ -123,4 +124,8 @@ Job-starting POSTs accept `Idempotency-Key`. Page numbers in page-op bodies are 
 | GET | `/api/v1/share/session/document` · `view` · `annotations` · `threads` | guest reads (`X-Share-Token`) |
 | POST | `/api/v1/documents/{id}/redact` | apply redactions permanently → 202 |
 | GET | `/api/v1/documents/{id}/activity` · `/api/v1/workspaces/{id}/activity` | activity feed · audit trail |
+| GET · PUT | `/api/v1/documents/{id}/form` | form fields of the current version + saved values · save values |
+| GET · POST · DELETE | `/api/v1/signatures` · `/signatures/{sid}` | my saved signatures (drawn / typed) |
+| POST | `/api/v1/documents/{id}/ocr` | make a scan searchable (new version, `ocr` queue) → 202 |
+| GET | `/api/v1/search?q=&workspace_id=` | names + page text with snippets and highlight offsets |
 | GET | `/api/v1/openapi.json` | the contract the frontend generates types from |

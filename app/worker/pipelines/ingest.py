@@ -31,7 +31,7 @@ from app.models import (
     Notification,
     ProcessingJob,
 )
-from app.models.enums import DocumentStatus, JobStatus
+from app.models.enums import DocumentStatus, JobStatus, JobType
 from app.pdf.errors import PdfRejectedError
 from app.pdf.extract import render_thumbnails
 from app.pdf.sanitize import SanitizeLimits
@@ -43,6 +43,7 @@ from app.worker.pipelines.processing import (
     Infected,
     Processed,
     check_magic,
+    form_field_rows,
     sanitize_and_extract,
     scan,
 )
@@ -74,6 +75,8 @@ class IngestDeps:
     storage: WorkerStorage
     scanner: Scanner | None
     publish: Publish
+    # Sends an OCR job to the `ocr` queue; None turns automatic OCR of scans off.
+    enqueue_ocr: Callable[[uuid.UUID], str] | None = None
 
 
 def _now() -> datetime:
@@ -331,6 +334,8 @@ class IngestRun:
                 )
                 for p in extract.pages
             )
+            s.add_all(form_field_rows(version.id, processed.fields))
+            ocr_job = self._queue_ocr(s, doc, version) if extract.is_scanned else None
             doc.current_version_id = version.id
             doc.page_count = len(extract.pages)
             doc.size_bytes = processed.size_bytes
@@ -340,6 +345,8 @@ class IngestRun:
                 "version_id": str(version.id),
                 "page_count": len(extract.pages),
                 "is_scanned": extract.is_scanned,
+                "form_fields": len(processed.fields),
+                "ocr_job_id": str(ocr_job.id) if ocr_job else None,
                 "removed_active_content": report.removed_actions
                 + int(report.removed_javascript_names)
                 + int(report.removed_xfa),
@@ -363,4 +370,48 @@ class IngestRun:
         payload = {"job_id": self.job_id, "document_id": self.document_id, **result}
         self.d.publish(self._channels(), "job.completed", payload)
         self.d.publish(self._channels(), "document.ready", payload)
+        if ocr_job is not None:
+            self._dispatch_ocr(ocr_job.id)
         log.info("ingest_succeeded", job_id=str(self.job_id), pages=result["page_count"])
+
+    def _queue_ocr(
+        self, s: Session, doc: Document, version: DocumentVersion
+    ) -> ProcessingJob | None:
+        """A scan gets an OCR job in the same transaction that makes it ready (spec §8)."""
+        settings = self.d.settings
+        if self.d.enqueue_ocr is None or not settings.ocr_auto_on_ingest:
+            return None
+        job = ProcessingJob(
+            id=uuid7(),
+            document_id=doc.id,
+            user_id=doc.owner_id,
+            job_type=JobType.OCR,
+            status=JobStatus.QUEUED,
+            progress=0,
+            params={
+                "base_version_id": str(version.id),
+                "language": settings.ocr_default_language,
+                "automatic": True,
+            },
+            attempts=0,
+        )
+        s.add(job)
+        return job
+
+    def _dispatch_ocr(self, job_id: uuid.UUID) -> None:
+        assert self.d.enqueue_ocr  # noqa: S101
+        try:
+            task_id = self.d.enqueue_ocr(job_id)
+        except Exception:  # the document is ready either way; "Make searchable" retries it
+            log.warning("ocr_dispatch_failed", job_id=str(job_id))
+            with self.d.session() as s:
+                job = s.get(ProcessingJob, job_id)
+                if job is not None and job.status is JobStatus.QUEUED:
+                    job.status = JobStatus.FAILED
+                    job.error = "Couldn't queue text recognition"
+                    job.finished_at = _now()
+            return
+        with self.d.session() as s:
+            job = s.get(ProcessingJob, job_id)
+            if job is not None:
+                job.celery_task_id = task_id

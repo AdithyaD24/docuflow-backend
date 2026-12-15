@@ -17,6 +17,7 @@ from app.db.session import get_db_session
 from app.models import User
 from app.repositories.annotations import AnnotationRepository
 from app.repositories.documents import DocumentRepository
+from app.repositories.fill_sign import FormRepository, SearchRepository, SignatureRepository
 from app.repositories.notifications import SqlNotificationRepository
 from app.repositories.sharing import SharingRepository
 from app.repositories.sql import (
@@ -29,6 +30,7 @@ from app.schemas.pagination import DEFAULT_LIMIT, MAX_LIMIT
 from app.services.annotations import AnnotationService
 from app.services.auth import AuthService, ClientInfo
 from app.services.documents import DocumentService
+from app.services.fill_sign import FormsService, SearchService, SignatureService
 from app.services.folders import FolderService
 from app.services.gateways import (
     CeleryJobDispatcher,
@@ -170,7 +172,27 @@ def get_annotation_service(
     )
 
 
+def get_forms_service(session: DBSession, events: EventsDep) -> FormsService:
+    return FormsService(
+        forms=FormRepository(session),
+        documents=DocumentRepository(session),
+        uow=SqlUnitOfWork(session),
+        events=events,
+    )
+
+
+def get_signature_service(session: DBSession) -> SignatureService:
+    return SignatureService(repo=SignatureRepository(session), uow=SqlUnitOfWork(session))
+
+
+def get_search_service(session: DBSession) -> SearchService:
+    return SearchService(repo=SearchRepository(session))
+
+
 AnnotationServiceDep = Annotated[AnnotationService, Depends(get_annotation_service)]
+FormsServiceDep = Annotated[FormsService, Depends(get_forms_service)]
+SignatureServiceDep = Annotated[SignatureService, Depends(get_signature_service)]
+SearchServiceDep = Annotated[SearchService, Depends(get_search_service)]
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 DocumentServiceDep = Annotated[DocumentService, Depends(get_document_service)]
 FolderServiceDep = Annotated[FolderService, Depends(get_folder_service)]

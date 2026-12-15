@@ -12,7 +12,7 @@ Geometry arrives in PDF user space (points, origin bottom-left, unrotated, backe
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -20,6 +20,7 @@ from typing import Any
 import pymupdf
 
 from app.pdf.errors import PdfRejectedError
+from app.pdf.forms import FieldValue, fill_fields
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,7 +113,7 @@ def _add(page: pymupdf.Page, a: ExportAnnotation) -> pymupdf.Annot | None:  # no
         if not paths:
             return None
         return page.add_ink_annot(paths)
-    if kind in ("rectangle", "ellipse", "signature", "stamp"):
+    if kind in ("rectangle", "ellipse", "stamp"):
         box = _rect(page, g["rect"])
         annot = page.add_circle_annot(box) if kind == "ellipse" else page.add_rect_annot(box)
         fill = s.get("fill_color")
@@ -127,8 +128,76 @@ def _add(page: pymupdf.Page, a: ExportAnnotation) -> pymupdf.Annot | None:  # no
     return None
 
 
+def _describe(annot: pymupdf.Annot, a: ExportAnnotation) -> None:
+    """Author, comment text, opacity and border width of a written annotation."""
+    if a.type not in ("note",):
+        info: dict[str, str] = {"title": a.author}
+        text = _text(a)
+        if text and a.type != "freetext":
+            info["content"] = text
+        annot.set_info(info)
+    else:
+        annot.set_info(title=a.author)
+    opacity = a.style.get("opacity")
+    # Redaction marks are always opaque black (MuPDF rejects styling them).
+    if a.type != "redaction" and isinstance(opacity, (int, float)) and 0 < opacity <= 1:
+        annot.set_opacity(float(opacity))
+    width = a.style.get("stroke_width")
+    if (
+        isinstance(width, (int, float))
+        and width > 0
+        and a.type
+        in (
+            "ink",
+            "rectangle",
+            "ellipse",
+            "line",
+            "arrow",
+        )
+    ):
+        annot.set_border(width=float(width))
+
+
+def _stamp_signature(page: pymupdf.Page, a: ExportAnnotation) -> bool:
+    """Signatures are always burned into the page: an editable signature means nothing."""
+    g = a.geometry
+    x0, y0, x1, y1 = (float(v) for v in g["rect"])
+    color = _rgb(a.style.get("color"), (0.05, 0.1, 0.35))
+    strokes = g.get("strokes")
+    if strokes:
+        width = max(0.6, min(3.0, (y1 - y0) / 30))
+        shape = page.new_shape()
+        m = page.transformation_matrix
+        for stroke in strokes:
+            points = [pymupdf.Point(x0 + u * (x1 - x0), y1 - v * (y1 - y0)) * m for u, v in stroke]
+            if len(points) == 1:
+                points.append(points[0] + (0.3, 0.3))
+            shape.draw_polyline(points)
+        shape.finish(color=color, width=width, closePath=False, lineCap=1, lineJoin=1)
+        shape.commit()
+        return True
+    text = (a.content or "").strip()
+    if not text:
+        return False
+    box = _rect(page, g["rect"])
+    size = max(6.0, min(48.0, min(box.height, box.width) * 0.6))
+    while size > 6 and pymupdf.get_text_length(text, fontname="tiit", fontsize=size) > max(
+        box.width, box.height
+    ):
+        size -= 1
+    # `box` is in unrotated page space, so the text runs along the page's own x axis, as the
+    # stored rect does (the viewer turns both with the page).
+    rc = page.insert_textbox(box, text, fontname="tiit", fontsize=size, color=color, align=1)
+    return rc >= 0
+
+
 def export_with_annotations(
-    src: Path, dst: Path, annotations: Sequence[ExportAnnotation], *, flatten: bool
+    src: Path,
+    dst: Path,
+    annotations: Sequence[ExportAnnotation],
+    *,
+    flatten: bool,
+    form_values: Mapping[str, FieldValue] | None = None,
 ) -> ExportReport:
     try:
         doc = pymupdf.open(src)
@@ -136,11 +205,20 @@ def export_with_annotations(
         raise PdfRejectedError("invalid_pdf", "The PDF could not be read") from exc
     written = skipped = 0
     try:
+        if form_values:
+            fill_fields(doc, form_values)
         for a in annotations:
             if not 0 <= a.page_index < doc.page_count:
                 skipped += 1
                 continue
             page = doc[a.page_index]
+            if a.type == "signature":
+                try:
+                    stamped = _stamp_signature(page, a)
+                except (KeyError, IndexError, TypeError, ValueError):
+                    stamped = False
+                written, skipped = written + stamped, skipped + (not stamped)
+                continue
             try:
                 annot = _add(page, a)
             except (KeyError, IndexError, TypeError, ValueError):
@@ -148,36 +226,11 @@ def export_with_annotations(
             if annot is None:
                 skipped += 1
                 continue
-            if a.type not in ("note",):
-                info: dict[str, str] = {"title": a.author}
-                text = _text(a)
-                if text and a.type != "freetext":
-                    info["content"] = text
-                annot.set_info(info)
-            else:
-                annot.set_info(title=a.author)
-            opacity = a.style.get("opacity")
-            # Redaction marks are always opaque black (MuPDF rejects styling them).
-            if a.type != "redaction" and isinstance(opacity, (int, float)) and 0 < opacity <= 1:
-                annot.set_opacity(float(opacity))
-            width = a.style.get("stroke_width")
-            if (
-                isinstance(width, (int, float))
-                and width > 0
-                and a.type
-                in (
-                    "ink",
-                    "rectangle",
-                    "ellipse",
-                    "line",
-                    "arrow",
-                )
-            ):
-                annot.set_border(width=float(width))
+            _describe(annot, a)
             annot.update()
             written += 1
         if flatten:
-            doc.bake(annots=True, widgets=False)
+            doc.bake(annots=True, widgets=True)
         doc.save(dst, garbage=3, deflate=True)
     finally:
         doc.close()

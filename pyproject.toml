@@ -27,6 +27,7 @@ dependencies = [
     "pymupdf>=1.25",
     "pikepdf>=9.4",
     "defusedxml>=0.7.1",
+    "ocrmypdf>=16.10",
 ]
 
 [dependency-groups]

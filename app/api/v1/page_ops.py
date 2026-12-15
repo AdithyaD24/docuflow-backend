@@ -17,6 +17,7 @@ from app.schemas.page_ops import (
     ExtractPages,
     InsertPages,
     MergeDocuments,
+    OcrRequest,
     OrganizePages,
     RedactRequest,
     ReorderPages,
@@ -188,6 +189,20 @@ async def compress(
     idempotency_key: IdempotencyKey = None,
 ) -> JobAccepted:
     job = await svc.compress(user, document_id, key=idempotency_key, ip=client.ip)
+    return JobAccepted(job_id=str(job.id))
+
+
+@accepted("/{document_id}/ocr", "Make a scanned document searchable (OCR, new version)")
+async def ocr(
+    document_id: uuid.UUID,
+    user: CurrentUser,
+    svc: PageOpsServiceDep,
+    client: ClientInfoDep,
+    body: OcrRequest | None = None,
+    idempotency_key: IdempotencyKey = None,
+) -> JobAccepted:
+    language = body.language if body else "eng"
+    job = await svc.ocr(user, document_id, language=language, key=idempotency_key, ip=client.ip)
     return JobAccepted(job_id=str(job.id))
 
 

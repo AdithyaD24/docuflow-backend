@@ -86,4 +86,6 @@ class Signature(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     kind: Mapped[SignatureKind] = mapped_column(
         pg_enum(SignatureKind, "signature_kind"), nullable=False
     )
-    storage_key: Mapped[str] = mapped_column(Text, nullable=False)
+    # Image signatures live in object storage; drawn and typed ones are small vector data.
+    storage_key: Mapped[str | None] = mapped_column(Text)
+    data: Mapped[dict[str, Any] | None] = mapped_column(JSONB)

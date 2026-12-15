@@ -42,6 +42,7 @@ from app.models import (
     Document,
     DocumentPage,
     DocumentVersion,
+    FormValue,
     ProcessingJob,
     User,
 )
@@ -50,13 +51,15 @@ from app.pdf import ops
 from app.pdf.errors import PdfRejectedError
 from app.pdf.export import ExportAnnotation, export_with_annotations
 from app.pdf.extract import render_thumbnails
+from app.pdf.forms import FieldValue
+from app.pdf.ocr import ocr
 from app.pdf.redact import encrypt, redact
 from app.pdf.sanitize import SanitizeLimits
 from app.realtime.events import doc_channel, job_channel
 from app.storage import keys
 from app.worker.errors import PermanentError
 from app.worker.pipelines.ingest import IngestDeps, JobCancelledError
-from app.worker.pipelines.processing import Processed, sanitize_and_extract
+from app.worker.pipelines.processing import Processed, form_field_rows, sanitize_and_extract
 
 log = get_logger(__name__)
 
@@ -99,6 +102,7 @@ SUMMARIES = {
     JobType.INSERT_PAGES: "Inserted pages",
     JobType.COMPRESS: "Compressed",
     JobType.REDACT: "Applied redactions",
+    JobType.OCR: "Made searchable (text recognition)",
 }
 
 
@@ -288,6 +292,7 @@ class PdfOpRun:
             )
             for p in extract.pages
         )
+        s.add_all(form_field_rows(version.id, stored.processed.fields))
         return version
 
     def _log(self, s: Session, action: str, document_id: uuid.UUID, meta: dict[str, Any]) -> None:
@@ -337,6 +342,10 @@ class PdfOpRun:
         elif info.job_type is JobType.COMPRESS:
             ops.compress(src, out)
             mapping = None
+        elif info.job_type is JobType.OCR:
+            jobs = max(1, int(self.d.settings.ocr_jobs_per_task))
+            ocr(src, out, language=str(p.get("language") or "eng"), jobs=jobs)
+            mapping = None
         elif info.job_type is JobType.REDACT:
             areas = self._redaction_areas(uuid.UUID(base_id))
             if not areas:
@@ -384,6 +393,7 @@ class PdfOpRun:
             doc.current_version_id = version.id
             doc.page_count = page_count
             doc.size_bytes = stored.processed.size_bytes
+            doc.is_scanned = stored.processed.extract.is_scanned
             doc.status = DocumentStatus.READY
             result: dict[str, Any] = {
                 "version_id": str(version.id),
@@ -581,7 +591,13 @@ class PdfOpRun:
         annotations = self._export_annotations(uuid.UUID(str(p["version_id"])))
         self._progress(40)
         out = tmp / "export.pdf"
-        report = export_with_annotations(src, out, annotations, flatten=bool(p.get("flatten")))
+        report = export_with_annotations(
+            src,
+            out,
+            annotations,
+            flatten=bool(p.get("flatten")),
+            form_values=self._form_values(),
+        )
         if p.get("protected"):
             password = job_secrets.read(self.job_id, "password")
             if password is None:
@@ -610,6 +626,16 @@ class PdfOpRun:
             "job.completed",
             {"job_id": self.job_id, "document_id": info.document_id, **public},
         )
+
+    def _form_values(self) -> dict[str, FieldValue]:
+        assert self.info  # noqa: S101
+        with self.d.session() as s:
+            rows = s.execute(
+                select(FormValue.name, FormValue.value).where(
+                    FormValue.document_id == self.info.document_id
+                )
+            ).all()
+        return {name: value for name, value in rows if isinstance(value, (str, bool))}
 
     def _export_annotations(self, version_id: uuid.UUID) -> list[ExportAnnotation]:
         assert self.info  # noqa: S101

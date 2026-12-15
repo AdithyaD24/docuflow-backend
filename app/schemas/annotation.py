@@ -10,7 +10,11 @@ x0 < x1, y0 < y1) before it is stored:
 | type | geometry |
 |---|---|
 | highlight, underline, strikeout, redaction | `{"rects": [[x0, y0, x1, y1], ...]}` (per line) |
-| note, freetext, rectangle, ellipse, signature, stamp | `{"rect": [x0, y0, x1, y1]}` |
+| note, freetext, rectangle, ellipse, stamp | `{"rect": [x0, y0, x1, y1]}` |
+| signature | `{"rect": [...], "strokes": [[[u, v], ...], ...]}` (drawn) or `{"rect": [...]}` |
+
+Drawn signature strokes use u, v in 0..1 of the rect (v from the top), so a signature keeps its
+shape when the box is resized. A typed signature has only the rect and its name in `content`.
 | ink | `{"paths": [[[x, y], ...], ...]}` (one list of points per stroke) |
 | line, arrow | `{"start": [x, y], "end": [x, y]}` |
 """
@@ -64,7 +68,6 @@ BOXED = frozenset(
         AnnotationType.FREETEXT,
         AnnotationType.RECTANGLE,
         AnnotationType.ELLIPSE,
-        AnnotationType.SIGNATURE,
         AnnotationType.STAMP,
     }
 )
@@ -111,12 +114,31 @@ class InkGeometry(_Strict):
         return v
 
 
+Unit = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+Stroke = Annotated[list[tuple[Unit, Unit]], Field(min_length=1, max_length=MAX_POINTS_PER_PATH)]
+
+
+class SignatureGeometry(BoxGeometry):
+    """A placed signature carries its own strokes, so deleting the saved one changes nothing."""
+
+    strokes: list[Stroke] | None = Field(None, max_length=MAX_PATHS)
+
+    @field_validator("strokes")
+    @classmethod
+    def _total(
+        cls, v: list[list[tuple[float, float]]] | None
+    ) -> list[list[tuple[float, float]]] | None:
+        if v is not None and sum(len(p) for p in v) > MAX_POINTS_TOTAL:
+            raise ValueError(f"at most {MAX_POINTS_TOTAL} points in all")
+        return v
+
+
 class LineGeometry(_Strict):
     start: Point
     end: Point
 
 
-Geometry = RectsGeometry | BoxGeometry | InkGeometry | LineGeometry
+Geometry = RectsGeometry | BoxGeometry | SignatureGeometry | InkGeometry | LineGeometry
 
 
 def geometry_model(kind: AnnotationType) -> type[Geometry]:
@@ -124,6 +146,8 @@ def geometry_model(kind: AnnotationType) -> type[Geometry]:
         return RectsGeometry
     if kind in BOXED:
         return BoxGeometry
+    if kind is AnnotationType.SIGNATURE:
+        return SignatureGeometry
     if kind is AnnotationType.INK:
         return InkGeometry
     return LineGeometry
@@ -146,7 +170,7 @@ def validate_geometry(kind: AnnotationType, raw: object) -> dict[str, Any]:
             code="invalid_geometry",
             errors=_errors(exc, "geometry"),
         ) from exc
-    return model.model_dump(mode="json")
+    return model.model_dump(mode="json", exclude_none=True)
 
 
 class AnnotationStyle(_Strict):

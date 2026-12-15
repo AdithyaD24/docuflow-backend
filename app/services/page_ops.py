@@ -170,7 +170,12 @@ class PageOpsService:
             return existing
         if before_dispatch is not None:
             await before_dispatch(job)
-        job.celery_task_id = self.dispatcher.enqueue_pdf_op(job.id)
+        enqueue = (
+            self.dispatcher.enqueue_ocr
+            if job_type is JobType.OCR
+            else self.dispatcher.enqueue_pdf_op
+        )
+        job.celery_task_id = enqueue(job.id)
         await self.uow.commit()
         return job
 
@@ -365,6 +370,24 @@ class PageOpsService:
 
         return await self._version_op(
             actor, document_id, JobType.COMPRESS, {}, build, key=key, ip=ip
+        )
+
+    async def ocr(
+        self,
+        actor: User,
+        document_id: uuid.UUID,
+        *,
+        language: str = "eng",
+        key: str | None = None,
+        ip: str | None = None,
+    ) -> ProcessingJob:
+        """Add a text layer to scanned pages (new version, `ocr` queue)."""
+
+        async def build(_: Document) -> dict[str, Any]:
+            return {"language": language}
+
+        return await self._version_op(
+            actor, document_id, JobType.OCR, {"language": language}, build, key=key, ip=ip
         )
 
     async def restore_version(

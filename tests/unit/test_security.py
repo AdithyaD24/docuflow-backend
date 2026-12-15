@@ -89,7 +89,7 @@ def test_jwt_alg_none_rejected(settings: Settings) -> None:
             "iat": now,
             "exp": now + 60,
         },
-        key=None,
+        key=None,  # type: ignore[arg-type]  # unsigned on purpose: alg "none"
         algorithm="none",
     )
     with pytest.raises(InvalidTokenError):

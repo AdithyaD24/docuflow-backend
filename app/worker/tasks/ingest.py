@@ -49,7 +49,17 @@ def default_deps() -> IngestDeps:
             else None
         ),
         publish=publish,
+        enqueue_ocr=enqueue_ocr,
     )
+
+
+OCR_TASK = "app.worker.tasks.ocr.run_ocr"
+
+
+def enqueue_ocr(job_id: uuid.UUID) -> str:
+    """By name, so ingest workers don't import the OCR stack."""
+    result: Any = celery_app.send_task(OCR_TASK, args=(str(job_id),), queue="ocr")
+    return str(result.id)
 
 
 def _is_transient(exc: BaseException) -> bool:

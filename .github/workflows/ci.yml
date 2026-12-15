@@ -61,6 +61,8 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --frozen
+      - name: OCR tools (Tesseract + Ghostscript, as in the worker image)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng ghostscript
       # MinIO no longer publishes images; RustFS is an S3-compatible drop-in (DECISIONS D-035).
       - name: Start S3 (RustFS) and ClamAV
         run: |

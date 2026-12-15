@@ -11,6 +11,7 @@ from app.models.document import (
     DocumentVersion,
     ShareLink,
 )
+from app.models.form import FormField, FormValue
 from app.models.job import ProcessingJob
 from app.models.user import RefreshToken, User
 from app.models.workspace import Folder, Workspace, WorkspaceMember
@@ -29,6 +30,8 @@ __all__ = [
     "DocumentPermission",
     "DocumentVersion",
     "Folder",
+    "FormField",
+    "FormValue",
     "Notification",
     "ProcessingJob",
     "RefreshToken",

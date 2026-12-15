@@ -4,9 +4,9 @@ Phase 1: auth, users, workspaces  ✅
 Phase 2: folders, documents (uploads, list, trash, download), jobs  ✅
 Phase 4: annotations (+ XFDF), comment threads, mentions  ✅
 Phase 5: realtime ticket, notifications  ✅
-Phase 6: page operations, versions
-Phase 7: permissions, share links, activity
-Phase 8: search, signatures, forms
+Phase 6: page operations, versions  ✅
+Phase 7: permissions, share links, activity  ✅
+Phase 8: search, signatures, forms, OCR  ✅
 Phase 9: ai
 """
 
@@ -18,6 +18,7 @@ from app.api.v1 import annotations as annotations_api
 from app.api.v1 import (
     auth,
     documents,
+    fill_sign,
     folders,
     jobs,
     meta,
@@ -36,6 +37,8 @@ api_router.include_router(users.router)
 api_router.include_router(workspaces.router)
 api_router.include_router(folders.router)
 api_router.include_router(sharing.router)
+api_router.include_router(fill_sign.router)
+api_router.include_router(fill_sign.search_router)
 api_router.include_router(page_ops.router)  # before documents: POST /documents/merge
 api_router.include_router(documents.router)
 api_router.include_router(jobs.router)

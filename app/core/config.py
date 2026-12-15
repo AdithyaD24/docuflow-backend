@@ -56,6 +56,11 @@ class Settings(BaseSettings):
     celery_result_backend: str = "redis://localhost:6379/2"
     celery_task_always_eager: bool = False
 
+    # OCR (Phase 8): scans are queued for text recognition when ingest finds no text layer.
+    ocr_auto_on_ingest: bool = True
+    ocr_default_language: str = "eng"
+    ocr_jobs_per_task: int = 1
+
     # ---------------------------------------------------------------- object storage
     s3_endpoint_url: str | None = "http://localhost:9000"  # None → real AWS S3
     s3_public_endpoint_url: str | None = None  # host the browser uses for presigned URLs

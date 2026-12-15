@@ -36,6 +36,7 @@ class UploadStorage(Protocol):
 class JobDispatcher(Protocol):
     def enqueue_ingest(self, job_id: uuid.UUID) -> str: ...
     def enqueue_pdf_op(self, job_id: uuid.UUID) -> str: ...
+    def enqueue_ocr(self, job_id: uuid.UUID) -> str: ...
     def revoke(self, celery_task_id: str) -> None: ...
 
 
@@ -66,6 +67,7 @@ class S3UploadStorage:
 
 INGEST_TASK = "app.worker.tasks.ingest.ingest_document"
 PDF_OP_TASK = "app.worker.tasks.pdf_ops.run_pdf_op"
+OCR_TASK = "app.worker.tasks.ocr.run_ocr"
 
 
 class CeleryJobDispatcher:
@@ -81,6 +83,12 @@ class CeleryJobDispatcher:
         from app.worker.celery_app import celery_app  # noqa: PLC0415
 
         result = celery_app.send_task(PDF_OP_TASK, args=(str(job_id),), queue="pdf_ops")
+        return str(result.id)
+
+    def enqueue_ocr(self, job_id: uuid.UUID) -> str:
+        from app.worker.celery_app import celery_app  # noqa: PLC0415
+
+        result = celery_app.send_task(OCR_TASK, args=(str(job_id),), queue="ocr")
         return str(result.id)
 
     def revoke(self, celery_task_id: str) -> None:

@@ -102,3 +102,11 @@ class ExportDownloadOut(APIModel):
     url: str
     file_name: str
     expires_in: int
+
+
+class OcrRequest(APIModel):
+    language: str = Field(
+        "eng",
+        pattern=r"^[a-z]{3}(_[a-z]{3,4})?(\+[a-z]{3}(_[a-z]{3,4})?){0,4}$",
+        description="Tesseract language codes joined with `+`, e.g. `eng` or `eng+deu`",
+    )

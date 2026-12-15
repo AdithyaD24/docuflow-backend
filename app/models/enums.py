@@ -98,6 +98,7 @@ VERSION_JOB_TYPES = frozenset(
         JobType.COMPRESS,
         JobType.RESTORE_VERSION,
         JobType.REDACT,
+        JobType.OCR,
     }
 )
 """Jobs that produce a new version of their document; one at a time per document."""
