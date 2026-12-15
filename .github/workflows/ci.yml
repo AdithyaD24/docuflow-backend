@@ -267,6 +267,26 @@ jobs:
             -H 'Access-Control-Request-Method: PUT' | grep -qi 'access-control-allow-origin: https://localhost' \
             || fail "storage does not accept browser uploads from the app origin"
           echo "single-server stack OK"
+      - name: Deploy script records releases and rolls back an unhealthy one
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          export SKIP_PULL=1 HEALTH_TIMEOUT=90
+          scripts/deploy_server.sh backend docuflow-backend:prod || fail "backend deploy failed"
+          scripts/deploy_server.sh frontend docuflow-frontend:prod || fail "frontend deploy failed"
+          grep -qx 'BACKEND_IMAGE=docuflow-backend:prod' .deploy.env || fail ".deploy.env not recorded"
+          # An image that cannot run the API must be rejected and the previous one restored.
+          docker pull -q busybox:1.36 && docker tag busybox:1.36 docuflow-backend:broken
+          if HEALTH_TIMEOUT=30 scripts/deploy_server.sh backend docuflow-backend:broken; then
+            fail "a broken release was reported healthy"
+          fi
+          grep -qx 'BACKEND_IMAGE=docuflow-backend:prod' .deploy.env || fail "rollback did not restore the image"
+          for i in $(seq 1 60); do
+            curl -sfk --resolve localhost:443:127.0.0.1 -o /dev/null https://localhost/health/ready && break
+            sleep 2
+          done
+          curl -sfk --resolve localhost:443:127.0.0.1 https://localhost/health/ready | grep -q '"status":"ok"' \
+            || fail "API not healthy after the rollback"
+          echo "deploy + rollback OK"
       - name: Service status and logs
         if: always()
         run: |

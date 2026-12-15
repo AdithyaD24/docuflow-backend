@@ -1,4 +1,4 @@
-name: Deploy
+name: Deploy (AWS)
 
 # Staging deploys after CI passes on main; production is a manual promotion of a tested SHA.
 # Everything AWS-specific comes from the GitHub environment's variables (Terraform outputs,

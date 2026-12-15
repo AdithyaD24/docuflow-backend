@@ -56,7 +56,7 @@ flowchart LR
 
 ## Operations
 
-- **Runbooks:** [deploy](docs/runbooks/deploy.md), [backup & restore](docs/runbooks/backup-restore.md), [observability](docs/runbooks/observability.md).
+- **Runbooks:** [free hosting on Oracle Cloud + CI/CD](docs/runbooks/oracle.md), [deploy](docs/runbooks/deploy.md), [backup & restore](docs/runbooks/backup-restore.md), [observability](docs/runbooks/observability.md).
 - **Infrastructure:** [`infra/terraform`](infra/terraform) (AWS), [`infra/grafana`](infra/grafana) (dashboard and alerts).
 - **Load test:** [`loadtest/api.js`](loadtest/api.js) (k6). CI runs it on every push; for a real environment run `k6 run -e BASE_URL=https://… -e PROFILE=staging loadtest/api.js`.
 
@@ -121,6 +121,10 @@ Copy `.env.example` to `.env`; every setting is documented there.
 `.env.production.example`, then run `make prod`. This starts `docker-compose.prod.yml`: every
 backend service, the frontend's nginx image and Caddy, which gets Let's Encrypt certificates
 automatically. See [docs/runbooks/deploy.md](docs/runbooks/deploy.md#single-server-docker-composeprodyml).
+
+**Free, with continuous deployment:** [docs/runbooks/oracle.md](docs/runbooks/oracle.md) sets this up on an
+Oracle Cloud Always Free ARM VM. After that, every green push to `main` builds the images, deploys
+them and rolls back automatically if the new release isn't healthy.
 
 ## Layout
 

@@ -13,7 +13,8 @@ x-backend: &backend
   build:
     context: .
     dockerfile: infra/docker/backend.Dockerfile
-  image: docuflow-backend:prod
+  # CI/CD sets BACKEND_IMAGE to a released image (.deploy.env); otherwise built locally.
+  image: ${BACKEND_IMAGE:-docuflow-backend:prod}
   env_file: .env.production
   environment: &backend-env
     ENVIRONMENT: production
@@ -73,7 +74,8 @@ services:
     restart: unless-stopped
 
   clamav:
-    image: clamav/clamav:stable
+    # The Debian build is multi-arch (clamav/clamav is amd64 only); ARM servers need it.
+    image: clamav/clamav-debian:stable
     volumes: [clamavdb:/var/lib/clamav]
     restart: unless-stopped
 
@@ -123,7 +125,7 @@ services:
     build:
       context: ${FRONTEND_DIR:-../docuflow-frontend}
       dockerfile: infra/docker/frontend.Dockerfile
-    image: docuflow-frontend:prod
+    image: ${FRONTEND_IMAGE:-docuflow-frontend:prod}
     environment:
       API_UPSTREAM: http://api:8000
       REALTIME_UPSTREAM: http://realtime:8001

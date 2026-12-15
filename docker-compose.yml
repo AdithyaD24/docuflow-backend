@@ -63,7 +63,7 @@ services:
     volumes: [s3data:/data]
 
   clamav:
-    image: clamav/clamav:stable
+    image: clamav/clamav-debian:stable  # multi-arch (Apple silicon, ARM)
     ports: ["3310:3310"]
     volumes: [clamavdb:/var/lib/clamav]
 

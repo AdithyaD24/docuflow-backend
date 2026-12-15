@@ -818,3 +818,29 @@ whole office. Over the limit, requests get 429 with `Retry-After`.
   with hosted providers. `SMTP_SECURITY` (`none` / `starttls` / `ssl`), `SMTP_USERNAME` and
   `SMTP_PASSWORD` add TLS (always certificate-verified) and login.
 
+
+## D-077: Free hosting on Oracle Cloud with continuous deployment (Phase 10 follow-up)
+- **Why:** the user wants a free production deployment. One Oracle Cloud Always Free Ampere
+  A1 VM (4 OCPU / 24 GB, ARM64) runs `docker-compose.prod.yml` (D-076). Runbook:
+  `docs/runbooks/oracle.md`.
+- **Pipeline:** `Deploy (Oracle)` runs in each repository after CI passes on `main`, or by
+  hand with a `ref` (which is how you roll back).
+  - It builds an ARM64 image on GitHub's native `ubuntu-24.04-arm` runner, which avoids slow
+    QEMU emulation.
+  - It pushes the image to GHCR, tagged with the commit SHA.
+  - It runs `scripts/deploy_server.sh` on the VM over SSH, then a public smoke test.
+- **Credentials:** the VM pulls with the job's own short-lived `GITHUB_TOKEN`, piped over SSH
+  and logged out afterwards. No long-lived registry credential lives on the server. The SSH
+  key and the pinned host key are repository secrets.
+- **Rollback:** `deploy_server.sh` records the running images in `.deploy.env`. A release
+  that isn't healthy within the timeout is replaced by the previous image, and for the
+  backend also the previous commit, so compose and Caddy changes roll back too. The run then
+  fails. CI proves this on every push: it deploys a deliberately broken image and checks the
+  API is healthy afterwards.
+- **ARM:** `clamav/clamav` is amd64-only, so both compose files use the multi-arch
+  `clamav/clamav-debian` image.
+- **Public health:** the frontend nginx proxies `/health/` to the API, so uptime checks and
+  smoke tests can see readiness from the public origin. The endpoint reports only ok/failed
+  per dependency.
+- **AWS stays:** the Terraform/ECS pipeline (D-074) is still there, renamed `Deploy (AWS)`.
+  Both skip themselves until they are configured.
