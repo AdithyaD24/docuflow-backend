@@ -88,6 +88,11 @@ class Settings(BaseSettings):
     ws_ticket_ttl_seconds: int = 60
     cookie_secure: bool | None = None  # None → Secure only in staging/production
     auth_rate_limit_per_minute: int = 5  # spec §11: 5/min/IP on auth endpoints
+    share_link_rate_limit_per_minute: int = 10  # per IP: link opens (password guessing)
+    job_rate_limit_per_minute: int = 30  # per user: page ops, exports, redaction
+    write_rate_limit_per_minute: int = 600  # per user: annotations, comments, invitations
+    share_session_ttl_seconds: int = 3600  # anonymous viewing through a share link
+    export_password_ttl_seconds: int = 3600  # held in Redis until the export job runs
     frontend_url: str = "http://localhost:5173"  # links in verification / reset emails
 
     # ---------------------------------------------------------------- ClamAV / email

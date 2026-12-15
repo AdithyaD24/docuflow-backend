@@ -11,6 +11,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Protocol
 
 from app.core.config import Settings
 from app.core.errors import ConflictError, ForbiddenError, UnauthorizedError
@@ -62,6 +63,10 @@ def normalize_email(email: str) -> str:
     return email.strip().lower()
 
 
+class InvitationClaimer(Protocol):
+    async def claim_invitations(self, user_id: uuid.UUID, email: str) -> list[uuid.UUID]: ...
+
+
 class AuthService:
     def __init__(
         self,
@@ -73,7 +78,9 @@ class AuthService:
         workspaces: WorkspaceRepository,
         mailer: Mailer,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        invitations: InvitationClaimer | None = None,
     ) -> None:
+        self.invitations = invitations
         self.settings = settings
         self.uow = uow
         self.users = users
@@ -140,6 +147,9 @@ class AuthService:
             raise UnauthorizedError("Invalid or expired link", code="invalid_token")
         if user.email_verified_at is None:
             user.email_verified_at = self.now()
+            if self.invitations is not None:
+                # Documents shared with this address before the account existed (Phase 7).
+                await self.invitations.claim_invitations(user.id, user.email)
             await self.uow.commit()
         return user
 

@@ -316,11 +316,15 @@ class DocumentService:
 
     async def get(self, actor: User, document_id: uuid.UUID) -> DocumentDetail:
         doc, grants = await self._authorized(actor, document_id, Action.DOCUMENT_READ)
+        return await self.detail_of(doc, grants.level)
+
+    async def detail_of(self, doc: Document, level: Level) -> DocumentDetail:
+        """Detail of a document the caller already authorized (also share-link guests)."""
         version = (
             await self.repo.get_version(doc.current_version_id) if doc.current_version_id else None
         )
         pages = await self.repo.list_pages(version.id) if version else []
-        return DocumentDetail(doc, grants.level, version, pages)
+        return DocumentDetail(doc, level, version, pages)
 
     async def list_versions(self, actor: User, document_id: uuid.UUID) -> list[DocumentVersion]:
         await self._authorized(actor, document_id, Action.DOCUMENT_READ)
@@ -384,6 +388,10 @@ class DocumentService:
         audited event (spec §11 audits downloads), and the URL has no attachment disposition.
         The viewer asks for a fresh URL when one expires (DECISIONS D-038)."""
         doc, _ = await self._authorized(actor, document_id, Action.DOCUMENT_READ)
+        return await self.view_source_of(doc)
+
+    async def view_source_of(self, doc: Document) -> ViewSource:
+        """Inline URL for a document the caller already authorized."""
         if doc.status is not DocumentStatus.READY or doc.current_version_id is None:
             raise ConflictError("The document is not ready yet", code="document_not_ready")
         version = await self.repo.get_version(doc.current_version_id)

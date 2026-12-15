@@ -15,13 +15,14 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
 
 from sqlalchemy.exc import IntegrityError
 
+from app.core import job_secrets
 from app.core.config import Settings
 from app.core.errors import ConflictError, NotFoundError, UnprocessableError
 from app.db.uuid7 import uuid7
@@ -136,6 +137,7 @@ class PageOpsService:
         fingerprint: str,
         ip: str | None,
         workspace_id: uuid.UUID,
+        before_dispatch: Callable[[ProcessingJob], Awaitable[None]] | None = None,
     ) -> ProcessingJob:
         job = ProcessingJob(
             id=uuid7(),
@@ -166,6 +168,8 @@ class PageOpsService:
             if existing is None:
                 raise
             return existing
+        if before_dispatch is not None:
+            await before_dispatch(job)
         job.celery_task_id = self.dispatcher.enqueue_pdf_op(job.id)
         await self.uow.commit()
         return job
@@ -390,6 +394,38 @@ class PageOpsService:
             ip=ip,
         )
 
+    async def redact(
+        self,
+        actor: User,
+        document_id: uuid.UUID,
+        *,
+        purge_history: bool = True,
+        key: str | None = None,
+        ip: str | None = None,
+    ) -> ProcessingJob:
+        """Apply the current version's redaction marks permanently (new version)."""
+        grants = await load_document_grants(
+            self.repo.session, user_id=actor.id, document_id=document_id
+        )
+        authorize(grants, Action.DOCUMENT_READ, resource="document")
+        authorize(grants, Action.DOCUMENT_REDACT, resource="document")
+        if purge_history:
+            # Deleting history is as strong as deleting the document.
+            authorize(grants, Action.DOCUMENT_DELETE, resource="document")
+
+        async def build(_: Document) -> dict[str, Any]:
+            return {"purge_history": purge_history}
+
+        return await self._version_op(
+            actor,
+            document_id,
+            JobType.REDACT,
+            {"purge_history": purge_history},
+            build,
+            key=key,
+            ip=ip,
+        )
+
     # ------------------------------------------------------------ new documents
 
     async def _new_docs(
@@ -550,10 +586,12 @@ class PageOpsService:
         *,
         flatten: bool,
         version_number: int | None,
+        password: str | None = None,
         key: str | None = None,
         ip: str | None = None,
     ) -> ProcessingJob:
-        request = {"flatten": flatten, "version": version_number}
+        # The password itself never enters the request hash or the database (D-058).
+        request = {"flatten": flatten, "version": version_number, "protected": bool(password)}
         fingerprint = _fingerprint(JobType.FLATTEN_EXPORT, document_id, request)
         if (job := await self._replay(actor, key, fingerprint)) is not None:
             return job
@@ -568,6 +606,16 @@ class PageOpsService:
         if version is None:
             raise NotFoundError("Version not found", code="version_not_found")
         suffix = "flattened" if flatten else "annotated"
+
+        async def stash(job: ProcessingJob) -> None:
+            if password:
+                await job_secrets.put(
+                    job.id,
+                    "password",
+                    password,
+                    ttl_seconds=self.settings.export_password_ttl_seconds,
+                )
+
         return await self._enqueue(
             actor,
             job_type=JobType.FLATTEN_EXPORT,
@@ -575,12 +623,14 @@ class PageOpsService:
             params={
                 "version_id": str(version.id),
                 "flatten": flatten,
+                "protected": bool(password),
                 "file_name": f"{_stem(download_name(doc.name))} ({suffix}).pdf",
             },
             key=key,
             fingerprint=fingerprint,
             ip=ip,
             workspace_id=doc.workspace_id,
+            before_dispatch=stash,
         )
 
     async def export_download(

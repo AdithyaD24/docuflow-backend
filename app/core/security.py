@@ -33,6 +33,7 @@ class TokenPurpose(StrEnum):
     ACCESS = "access"
     VERIFY_EMAIL = "verify_email"
     RESET_PASSWORD = "reset_password"  # noqa: S105 — a purpose label, not a secret
+    SHARE = "share"  # anonymous viewing through a share link (subject = link id)
 
 
 class InvalidTokenError(Exception):

@@ -9,7 +9,7 @@ from typing import Annotated, Any, TypeVar
 
 from fastapi import APIRouter, Header, status
 
-from app.api.deps import ClientInfoDep, CurrentUser, PageOpsServiceDep
+from app.api.deps import ClientInfoDep, CurrentUser, JobRateLimit, PageOpsServiceDep
 from app.schemas.common import JobAccepted, Problem
 from app.schemas.page_ops import (
     DeletePages,
@@ -18,6 +18,7 @@ from app.schemas.page_ops import (
     InsertPages,
     MergeDocuments,
     OrganizePages,
+    RedactRequest,
     ReorderPages,
     RotatePages,
     SplitDocument,
@@ -38,6 +39,7 @@ def accepted(path: str, summary: str) -> Callable[[F], F]:
         response_model=JobAccepted,
         responses=PROBLEMS,
         summary=summary,
+        dependencies=[JobRateLimit],
     )
 
 
@@ -219,7 +221,24 @@ async def export(
         document_id,
         flatten=body.flatten,
         version_number=body.version,
+        password=body.password,
         key=idempotency_key,
         ip=client.ip,
+    )
+    return JobAccepted(job_id=str(job.id))
+
+
+@accepted("/{document_id}/redact", "Apply redaction marks permanently (new version)")
+async def redact(
+    document_id: uuid.UUID,
+    user: CurrentUser,
+    svc: PageOpsServiceDep,
+    client: ClientInfoDep,
+    body: RedactRequest | None = None,
+    idempotency_key: IdempotencyKey = None,
+) -> JobAccepted:
+    body = body or RedactRequest()
+    job = await svc.redact(
+        user, document_id, purge_history=body.purge_history, key=idempotency_key, ip=client.ip
     )
     return JobAccepted(job_id=str(job.id))

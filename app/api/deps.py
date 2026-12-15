@@ -18,6 +18,7 @@ from app.models import User
 from app.repositories.annotations import AnnotationRepository
 from app.repositories.documents import DocumentRepository
 from app.repositories.notifications import SqlNotificationRepository
+from app.repositories.sharing import SharingRepository
 from app.repositories.sql import (
     SqlRefreshTokenRepository,
     SqlUnitOfWork,
@@ -41,6 +42,7 @@ from app.services.jobs import JobService
 from app.services.mail import CeleryMailer, Mailer
 from app.services.notifications import NotificationService, Notifier
 from app.services.page_ops import PageOpsService
+from app.services.sharing import SharingService
 from app.services.workspaces import WorkspaceService
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
@@ -55,6 +57,7 @@ def get_auth_service(session: DBSession, settings: SettingsDep) -> AuthService:
         refresh_tokens=SqlRefreshTokenRepository(session),
         workspaces=SqlWorkspaceRepository(session),
         mailer=CeleryMailer(),
+        invitations=SharingRepository(session),
     )
 
 
@@ -119,6 +122,19 @@ def get_folder_service(session: DBSession) -> FolderService:
     return FolderService(repo=DocumentRepository(session), uow=SqlUnitOfWork(session))
 
 
+def get_sharing_service(
+    session: DBSession, settings: SettingsDep, notifier: NotifierDep
+) -> SharingService:
+    return SharingService(
+        settings=settings,
+        repo=SharingRepository(session),
+        documents=DocumentRepository(session),
+        users=SqlUserRepository(session),
+        uow=SqlUnitOfWork(session),
+        notifier=notifier,
+    )
+
+
 def get_page_ops_service(
     session: DBSession,
     settings: SettingsDep,
@@ -161,6 +177,7 @@ FolderServiceDep = Annotated[FolderService, Depends(get_folder_service)]
 NotificationServiceDep = Annotated[NotificationService, Depends(get_notification_service)]
 JobServiceDep = Annotated[JobService, Depends(get_job_service)]
 PageOpsServiceDep = Annotated[PageOpsService, Depends(get_page_ops_service)]
+SharingServiceDep = Annotated[SharingService, Depends(get_sharing_service)]
 WorkspaceServiceDep = Annotated[WorkspaceService, Depends(get_workspace_service)]
 
 _bearer = HTTPBearer(auto_error=False, description="Access token from /auth/login")
@@ -182,6 +199,19 @@ async def get_current_user(
 CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
+async def get_optional_user(
+    auth: AuthServiceDep,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> User | None:
+    """The signed-in user, or None for guests (share links). A bad token is still a 401."""
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        return None
+    return await auth.user_from_access_token(credentials.credentials)
+
+
+OptionalUser = Annotated[User | None, Depends(get_optional_user)]
+
+
 def client_info(request: Request) -> ClientInfo:
     # Behind the ALB, uvicorn/gunicorn run with --proxy-headers + trusted forwarded IPs.
     return ClientInfo(
@@ -197,7 +227,9 @@ def get_rate_limiter() -> SlidingWindowRateLimiter:
     return SlidingWindowRateLimiter(get_redis())
 
 
-def rate_limit(scope: str) -> Callable[..., Awaitable[None]]:
+def rate_limit(
+    scope: str, setting: str = "auth_rate_limit_per_minute"
+) -> Callable[..., Awaitable[None]]:
     """Per-IP limit on a group of endpoints (spec §11: auth 5/min/IP)."""
 
     async def dependency(
@@ -206,16 +238,36 @@ def rate_limit(scope: str) -> Callable[..., Awaitable[None]]:
         limiter: Annotated[SlidingWindowRateLimiter, Depends(get_rate_limiter)],
     ) -> None:
         ip = request.client.host if request.client else "unknown"
-        result = await limiter.hit(
-            f"{scope}:{ip}", limit=settings.auth_rate_limit_per_minute, window_seconds=60
-        )
-        if not result.allowed:
-            raise RateLimitedError(
-                "Too many attempts. Try again later.",
-                headers={"Retry-After": str(result.retry_after)},
-            )
+        await _hit(limiter, f"{scope}:{ip}", int(getattr(settings, setting)))
 
     return dependency
+
+
+def user_rate_limit(scope: str, setting: str) -> Callable[..., Awaitable[None]]:
+    """Per-user limit (job starts, writes): one noisy account can't starve the workers."""
+
+    async def dependency(
+        user: CurrentUser,
+        settings: SettingsDep,
+        limiter: Annotated[SlidingWindowRateLimiter, Depends(get_rate_limiter)],
+    ) -> None:
+        await _hit(limiter, f"{scope}:user:{user.id}", int(getattr(settings, setting)))
+
+    return dependency
+
+
+async def _hit(limiter: SlidingWindowRateLimiter, key: str, limit: int) -> None:
+    result = await limiter.hit(key, limit=limit, window_seconds=60)
+    if not result.allowed:
+        raise RateLimitedError(
+            "Too many requests. Try again later.",
+            headers={"Retry-After": str(result.retry_after)},
+        )
+
+
+JobRateLimit = Depends(user_rate_limit("jobs", "job_rate_limit_per_minute"))
+WriteRateLimit = Depends(user_rate_limit("writes", "write_rate_limit_per_minute"))
+ShareLinkRateLimit = Depends(rate_limit("share-link", "share_link_rate_limit_per_minute"))
 
 
 def pagination_limit(limit: int = DEFAULT_LIMIT) -> int:

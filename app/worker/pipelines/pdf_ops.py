@@ -31,6 +31,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core import job_secrets
 from app.core.logging import get_logger
 from app.db.uuid7 import uuid7
 from app.models import (
@@ -44,11 +45,12 @@ from app.models import (
     ProcessingJob,
     User,
 )
-from app.models.enums import DocumentStatus, JobStatus, JobType
+from app.models.enums import AnnotationType, DocumentStatus, JobStatus, JobType
 from app.pdf import ops
 from app.pdf.errors import PdfRejectedError
 from app.pdf.export import ExportAnnotation, export_with_annotations
 from app.pdf.extract import render_thumbnails
+from app.pdf.redact import encrypt, redact
 from app.pdf.sanitize import SanitizeLimits
 from app.realtime.events import doc_channel, job_channel
 from app.storage import keys
@@ -96,6 +98,7 @@ SUMMARIES = {
     JobType.ORGANIZE: "Organized pages",
     JobType.INSERT_PAGES: "Inserted pages",
     JobType.COMPRESS: "Compressed",
+    JobType.REDACT: "Applied redactions",
 }
 
 
@@ -168,6 +171,13 @@ class PdfOpRun:
     def run(self) -> None:
         if not self._start():
             return
+        try:
+            self._run()
+        finally:
+            if self.info and self.info.params.get("protected"):
+                job_secrets.forget(self.job_id, "password")
+
+    def _run(self) -> None:
         try:
             with tempfile.TemporaryDirectory(prefix="pdfop-") as tmp:
                 self._dispatch(Path(tmp))
@@ -327,6 +337,12 @@ class PdfOpRun:
         elif info.job_type is JobType.COMPRESS:
             ops.compress(src, out)
             mapping = None
+        elif info.job_type is JobType.REDACT:
+            areas = self._redaction_areas(uuid.UUID(base_id))
+            if not areas:
+                raise PdfRejectedError("nothing_to_redact", "Mark areas to redact first")
+            redact(src, out, areas)
+            mapping = None
         else:
             specs = [ops.PageSpec(int(x["source"]), int(x.get("rotate", 0))) for x in p["pages"]]
             mapping = ops.organize(src, out, specs)
@@ -335,6 +351,8 @@ class PdfOpRun:
         stored = self._store(out, tmp / "processed", info.document_id, number)
         self._progress(90)
         result = self._commit_version(stored, base_id, mapping, summary)
+        if info.job_type is JobType.REDACT and p.get("purge_history", True):
+            self._purge_older(result)
         payload = {"job_id": self.job_id, "document_id": info.document_id, **result}
         self.d.publish(self._channels(), "job.completed", payload)
         self.d.publish([doc_channel(info.document_id)], "document.version_created", payload)
@@ -355,7 +373,14 @@ class PdfOpRun:
                 s, stored, created_by=info.user_id, job_id=self.job_id, summary=summary
             )
             page_count = len(stored.processed.extract.pages)
-            moved, removed = self._migrate(s, doc.id, base_id, version.id, mapping, page_count)
+            consumed = (
+                frozenset({AnnotationType.REDACTION})
+                if info.job_type is JobType.REDACT
+                else frozenset()
+            )
+            moved, removed = self._migrate(
+                s, doc.id, base_id, version.id, mapping, page_count, consumed
+            )
             doc.current_version_id = version.id
             doc.page_count = page_count
             doc.size_bytes = stored.processed.size_bytes
@@ -384,6 +409,7 @@ class PdfOpRun:
         new_version_id: uuid.UUID,
         mapping: ops.PageMap | None,
         page_count: int,
+        consumed: frozenset[AnnotationType] = frozenset(),
     ) -> tuple[int, int]:
         """Move the base version's annotations and page threads onto the new version."""
 
@@ -408,7 +434,7 @@ class PdfOpRun:
             a.version_id = new_version_id
             a.rev += 1
             a.updated_at = now
-            if new is None:
+            if new is None or a.type in consumed:
                 a.deleted_at = now
                 removed += 1
             else:
@@ -424,6 +450,54 @@ class PdfOpRun:
             t.page_index = target(t.page_index)
             t.updated_at = now
         return moved, removed
+
+    def _redaction_areas(self, version_id: uuid.UUID) -> dict[int, list[list[float]]]:
+        assert self.info  # noqa: S101
+        areas: dict[int, list[list[float]]] = defaultdict(list)
+        with self.d.session() as s:
+            for a in s.scalars(
+                select(Annotation).where(
+                    Annotation.document_id == self.info.document_id,
+                    Annotation.version_id == version_id,
+                    Annotation.type == AnnotationType.REDACTION,
+                    Annotation.deleted_at.is_(None),
+                )
+            ):
+                for r in a.geometry.get("rects", []):
+                    if isinstance(r, list) and len(r) == 4:
+                        areas[a.page_index].append([float(v) for v in r])
+        return dict(areas)
+
+    def _purge_older(self, result: dict[str, Any]) -> None:
+        """After a redaction, earlier versions and exports still hold the removed content:
+        delete them (backend D-057). Rows go in one transaction, objects after it."""
+        assert self.info  # noqa: S101
+        info = self.info
+        keep = uuid.UUID(str(result["version_id"]))
+        with self.d.session() as s:
+            older = list(
+                s.scalars(
+                    select(DocumentVersion).where(
+                        DocumentVersion.document_id == info.document_id,
+                        DocumentVersion.id != keep,
+                    )
+                )
+            )
+            numbers = [v.version_number for v in older]
+            objects = [v.storage_key for v in older]
+            for v in older:
+                s.delete(v)
+            self._log(s, "document.history_purged", info.document_id, {"versions": numbers})
+            job = s.get(ProcessingJob, self.job_id)
+            if job is not None and job.result is not None:
+                job.result = {**job.result, "purged_versions": numbers}
+        for key in objects:
+            self.d.storage.delete_object(key)
+        prefix = keys.document_prefix(info.workspace_id, info.document_id)
+        for n in numbers:
+            self.d.storage.delete_prefix(f"{prefix}v/{n}/")
+        self.d.storage.delete_prefix(keys.export_prefix(info.workspace_id, info.document_id))
+        result["purged_versions"] = numbers
 
     # ------------------------------------------------------------ new documents
 
@@ -508,6 +582,15 @@ class PdfOpRun:
         self._progress(40)
         out = tmp / "export.pdf"
         report = export_with_annotations(src, out, annotations, flatten=bool(p.get("flatten")))
+        if p.get("protected"):
+            password = job_secrets.read(self.job_id, "password")
+            if password is None:
+                raise PdfRejectedError(
+                    "password_expired", "The export waited too long; start it again"
+                )
+            locked = tmp / "export-locked.pdf"
+            encrypt(out, locked, password)
+            out = locked
         key = keys.export_key(info.workspace_id, info.document_id, self.job_id)
         self.d.storage.upload_file(str(out), key)
         result = {
@@ -516,6 +599,7 @@ class PdfOpRun:
             "flatten": bool(p.get("flatten")),
             "annotations": report.written,
             "skipped": report.skipped,
+            "protected": bool(p.get("protected")),
         }
         with self.d.session() as s:
             self._succeed(s, result)

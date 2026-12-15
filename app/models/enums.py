@@ -82,6 +82,7 @@ class JobType(StrEnum):
     INSERT_PAGES = "insert_pages"
     EXTRACT_PAGES = "extract_pages"
     RESTORE_VERSION = "restore_version"
+    REDACT = "redact"
     AI_INDEX = "ai_index"
     AI_SUMMARIZE = "ai_summarize"
     AI_EXTRACT = "ai_extract"
@@ -96,6 +97,7 @@ VERSION_JOB_TYPES = frozenset(
         JobType.INSERT_PAGES,
         JobType.COMPRESS,
         JobType.RESTORE_VERSION,
+        JobType.REDACT,
     }
 )
 """Jobs that produce a new version of their document; one at a time per document."""

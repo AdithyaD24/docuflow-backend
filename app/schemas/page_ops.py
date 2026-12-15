@@ -82,6 +82,20 @@ class MergeDocuments(APIModel):
 class ExportRequest(APIModel):
     flatten: bool = Field(False, description="Burn annotations into the page content")
     version: int | None = Field(None, ge=1, description="Default: the current version")
+    password: str | None = Field(
+        None,
+        min_length=6,
+        max_length=128,
+        description="Encrypt the file (AES-256); needed to open it. Never stored.",
+    )
+
+
+class RedactRequest(APIModel):
+    purge_history: bool = Field(
+        True,
+        description="Delete earlier versions and exports, which still hold the removed content "
+        "(needs owner rights)",
+    )
 
 
 class ExportDownloadOut(APIModel):

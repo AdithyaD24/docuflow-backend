@@ -30,6 +30,7 @@ log = get_logger(__name__)
 
 MENTION = "comment.mention"
 MEMBER_ADDED = "workspace.member_added"
+DOCUMENT_SHARED = "document.shared"
 MAX_SUBJECT = 150
 
 
@@ -80,7 +81,29 @@ def render_email(note: Notification, frontend_url: str) -> tuple[str, str] | Non
             f"Open it: {base}/?workspace={ws}\n"
         )
         return subject, body
+    if note.type == DOCUMENT_SHARED:
+        doc = quote(str(p.get("document_id", "")), safe="")
+        name = str(p.get("document_name") or "a document")
+        role = str(p.get("role") or "viewer")
+        subject = _one_line(f"{_actor(p)} shared {name} with you")
+        body = f"{_actor(p)} shared “{name}” with you ({role}).\n\nOpen it: {base}/d/{doc}\n"
+        return subject, body
     return None
+
+
+def render_invitation(
+    *, actor: str, document_name: str, role: str, email: str, frontend_url: str
+) -> tuple[str, str]:
+    """Email to someone without an account yet. Access appears once they verify this email."""
+    base = frontend_url.rstrip("/")
+    subject = _one_line(f"{actor} shared {document_name} with you on DocuFlow")
+    body = (
+        f"{actor} shared “{_one_line(document_name, 200)}” with you ({role}).\n\n"
+        f"Create your DocuFlow account with this address ({email}) to open it:\n"
+        f"{base}/register?email={quote(email, safe='')}\n\n"
+        "The document appears in your files once you verify your email address.\n"
+    )
+    return subject, body
 
 
 class Notifier:
@@ -108,6 +131,15 @@ class Notifier:
                 )
             except Exception:
                 log.warning("notification_email_failed", type=note.type)
+
+    async def send_email(self, *, to: str, subject: str, body: str) -> None:
+        """Best-effort email to an address with no account (invitations)."""
+        try:
+            await anyio.to_thread.run_sync(
+                partial(self.mailer.send, to=to, subject=subject, body=body)
+            )
+        except Exception:
+            log.warning("invitation_email_failed")
 
 
 @dataclass(frozen=True, slots=True)

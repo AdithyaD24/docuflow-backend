@@ -440,6 +440,18 @@ class AnnotationService:
         self, actor: User, document_id: uuid.UUID, *, resolved: bool | None
     ) -> list[ThreadOut]:
         doc, _ = await self._document(actor, document_id, Action.DOCUMENT_READ)
+        return await self.threads_of(doc, resolved=resolved)
+
+    async def annotations_of(self, doc: Document) -> list[AnnotationOut]:
+        """The current version's annotations. The caller has authorized access to `doc`
+        (share-link guests, Phase 7)."""
+        if doc.current_version_id is None:
+            return []
+        rows = await self.repo.list_for_version(doc.id, doc.current_version_id)
+        return [AnnotationOut.build(a, u) for a, u in rows]
+
+    async def threads_of(self, doc: Document, *, resolved: bool | None) -> list[ThreadOut]:
+        """Comment threads of `doc`; the caller has authorized access to it."""
         threads = await self.repo.list_threads(doc.id, resolved=resolved)
         rows = await self.repo.comments_for_threads([t.id for t in threads])
         by_thread: dict[uuid.UUID, list[CommentOut]] = {}

@@ -20,6 +20,7 @@ from app.pdf.ops import (
     select,
     split_groups,
 )
+from app.pdf.redact import encrypt, redact
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "pdfs"
 
@@ -238,3 +239,38 @@ class TestExport:
         garbage.write_bytes(b"not a pdf at all")
         with pytest.raises(PdfRejectedError):
             export_with_annotations(garbage, tmp_path / "x.pdf", [], flatten=False)
+
+
+class TestRedactAndEncrypt:
+    def test_redacted_text_is_gone_from_the_file(self, tmp_path: Path) -> None:
+        src = tmp_path / "secret.pdf"
+        doc = pymupdf.open()
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((72, 100), "Account number 4111-2222-3333 belongs here")
+        page.insert_text((72, 200), "Public sentence stays")
+        doc.set_metadata({"title": "4111-2222-3333"})
+        doc.save(src)
+        doc.close()
+        # The secret line sits at y=100 (top-left) → about 742 in PDF space.
+        dst = tmp_path / "redacted.pdf"
+        assert redact(src, dst, {0: [[60, 735, 560, 752]], 5: [[0, 0, 1, 1]]}) == 1
+        with pymupdf.open(dst) as out:
+            text = out[0].get_text()
+            assert "4111" not in text
+            assert "Public sentence stays" in text
+            assert "4111" not in str(out.metadata)
+        # Not hidden under a box: absent from every decompressed stream in the file.
+        with pikepdf.open(dst) as pdf:
+            for obj in pdf.objects:
+                if isinstance(obj, pikepdf.Stream):
+                    assert b"4111" not in obj.read_bytes()
+
+    def test_encrypt_requires_the_password(self, tmp_path: Path) -> None:
+        src = _numbered(tmp_path / "plain.pdf", 1)
+        dst = tmp_path / "locked.pdf"
+        encrypt(src, dst, "correct horse")
+        with pytest.raises(pikepdf.PasswordError):
+            pikepdf.open(dst)
+        with pikepdf.open(dst, password="correct horse") as pdf:
+            assert len(pdf.pages) == 1
+            assert pdf.encryption.R == 6

@@ -33,6 +33,9 @@ class S3WorkerStorage:
     def delete_object(self, key: str) -> None:
         s3.delete_object(key)
 
+    def delete_prefix(self, prefix: str) -> int:
+        return s3.delete_prefix(prefix)
+
 
 def default_deps() -> IngestDeps:
     settings = get_settings()

@@ -502,3 +502,75 @@ extract also use the source's folder; merge takes an optional `folder_id`. They 
 `workspace.create_content` there, plus `document.download` on every source, because their
 content is copied. Merge takes at most 20 documents and a split at most 100 outputs.
 
+
+## Phase 7 — Sharing & security (2026-12-15)
+
+### D-057 Redaction is permanent and takes history with it
+`POST /documents/{id}/redact` turns the current version's redaction marks into a new version.
+MuPDF's `apply_redactions` deletes the glyphs under each area from the content stream, blanks
+image pixels and drops vector art that touches it. The file is then saved with `garbage=4`, so
+the old streams are gone and are not just hidden under a box. Metadata and existing PDF
+annotations are dropped, because they can quote the removed text. The tests decompress every
+stream of the output and look for the text.
+
+Older versions and previous exports still contain the content, so by default
+(`purge_history=true`) they are deleted: their rows go in one transaction, and their objects
+are removed from storage afterwards. Purging is as destructive as deleting the document, so it
+needs `document.delete` (owner). An editor can redact with `purge_history=false`, which keeps
+history restorable. *Security over convenience:* after a purge, restore can't bring the content
+back, by design. The redaction marks are consumed (tombstoned); all other annotations stay
+where they are.
+
+### D-058 Password-protected export without storing the password
+`POST /export {password}` encrypts the result with AES-256 (PDF 2.0, R6). The owner password is
+random, so nobody can lift restrictions with the open password. The password never touches
+Postgres:
+- It isn't in the job params or the idempotency hash, only a `protected` flag.
+- It is kept in Redis under the job id with a TTL (`EXPORT_PASSWORD_TTL_SECONDS`), and the
+  worker deletes it when the job settles.
+- A job that runs after the TTL fails with `password_expired`.
+
+There's no `cryptography` dependency and no key management, and a database dump never contains
+the password.
+
+### D-059 Sharing: invitations, links and guests
+- **Who manages access:** `document.share` (the owner, and workspace owners/admins).
+  `owner` can't be granted. Changing a role by hand detaches the grant from any link.
+- **Invitations by email:** an existing account gets a grant, an in-app notification and an
+  email. Any other address gets a pending grant (`email` set, `user_id` null) and an invitation
+  email. Pending grants are claimed when that address is *verified*, never at sign-up, so
+  registering with someone else's address gains nothing.
+- **Share links:**
+  - The token is 256-bit, returned once and stored as SHA-256. The password is hashed with
+    Argon2id. Links can have an expiry and can be revoked.
+  - The token travels in request bodies (`POST /share/info`, `/share/open`), never in a URL
+    path. The app's URL is `/s#<token>`, and fragments aren't sent to servers, so it stays out
+    of access logs.
+  - Opening a link is limited to `SHARE_LINK_RATE_LIMIT_PER_MINUTE` per IP, against password
+    guessing. Failed passwords are audited.
+- **Signed in:** opening a link grants its role to that person, tied to the link
+  (`document_permissions.share_link_id`, cascade). Revoking or expiring the link ends that
+  access. A higher existing grant is never lowered.
+- **Guests:** a guest gets a short-lived share token (JWT purpose `share`, at most
+  `SHARE_SESSION_TTL_SECONDS` and never beyond the link's expiry). It is valid only on
+  `/share/session/*` (document, view URL, annotations, threads), and each request re-checks that
+  the link is live. Guests are read-only even with a commenter link: commenting needs an account,
+  so every comment has an author.
+
+### D-060 Activity feeds
+- `GET /documents/{id}/activity` is for editors and above. It shows whitelisted metadata only,
+  with no IPs or internal keys.
+- `GET /workspaces/{id}/activity` is the audit trail for workspace owners/admins, including IPs.
+- Both use keyset pagination on `(created_at, id)`.
+- New audit events: `document.shared`, `document.invited`, `document.permission_changed`,
+  `document.unshared`, `document.left`, `share_link.created`, `share_link.opened`,
+  `share_link.password_failed`, `share_link.revoked`, `document.history_purged` and
+  `job.redact`.
+
+### D-061 Rate limits per user, not only per IP
+Auth stays per IP (spec §11). Every request that starts a job (page ops, exports, redaction) is
+limited per user (`JOB_RATE_LIMIT_PER_MINUTE`, default 30). Annotation, comment and invitation
+writes are limited per user too (`WRITE_RATE_LIMIT_PER_MINUTE`, default 600, far above
+interactive use). This way one account can't starve the workers, and a NAT doesn't punish a
+whole office. Over the limit, requests get 429 with `Retry-After`.
+

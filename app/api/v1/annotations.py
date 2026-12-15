@@ -8,7 +8,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Header, Query, Request, Response, status
 
-from app.api.deps import AnnotationServiceDep, ClientInfoDep, CurrentUser
+from app.api.deps import AnnotationServiceDep, ClientInfoDep, CurrentUser, WriteRateLimit
 from app.core.errors import PayloadTooLargeError
 from app.schemas.annotation import (
     AnnotationCreate,
@@ -69,6 +69,7 @@ async def list_annotations(
 
 @router.post(
     "/documents/{document_id}/annotations",
+    dependencies=[WriteRateLimit],
     status_code=status.HTTP_201_CREATED,
     response_model=AnnotationOut,
     responses=PROBLEMS | {200: {"model": AnnotationOut, "description": "Retry of a create"}},
@@ -123,6 +124,7 @@ async def export_xfdf(
 
 @router.post(
     "/documents/{document_id}/annotations/import",
+    dependencies=[WriteRateLimit],
     status_code=status.HTTP_201_CREATED,
     response_model=ImportResult,
     responses=PROBLEMS,
@@ -221,6 +223,7 @@ async def delete_annotation(
 
 @router.post(
     "/annotations/{annotation_id}/restore",
+    dependencies=[WriteRateLimit],
     response_model=AnnotationOut,
     responses=PROBLEMS,
     summary="Bring back a deleted annotation (undo)",
@@ -254,6 +257,7 @@ async def list_threads(
 
 @comments_router.post(
     "/documents/{document_id}/threads",
+    dependencies=[WriteRateLimit],
     status_code=status.HTTP_201_CREATED,
     response_model=ThreadOut,
     responses=PROBLEMS,
@@ -289,6 +293,7 @@ async def mentionable(
 
 @comments_router.post(
     "/threads/{thread_id}/comments",
+    dependencies=[WriteRateLimit],
     status_code=status.HTTP_201_CREATED,
     response_model=CommentOut,
     responses=PROBLEMS,

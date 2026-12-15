@@ -20,7 +20,8 @@ Redis 7 · Celery 5 · S3 (RustFS locally) · ClamAV · PyMuPDF · pikepdf/qpdf 
 | 4 | Annotations (13 types, per-type geometry validation, rev/If-Match, undo via restore, `?since=` resync with tombstones), comment threads with @mentions → notifications, resolve/reopen, XFDF export/import, realtime events | ✅ |
 | 5 | WebSocket gateway (one-time tickets, permission-checked rooms, Redis pub/sub fan-out, heartbeats, resync), presence with live cursors, job progress streaming, notification inbox (`/notifications`), email for mentions and workspace invites | ✅ |
 | 6 | Page operations as versioned jobs (organize/rotate/reorder/delete/insert/compress/restore), merge/split/extract into new documents, annotations migrated across versions, export with native or flattened annotations, idempotency keys | ✅ |
-| 7–10 | See spec §16 | — |
+| 7 | Sharing by email with roles (invitations claimed on email verification), share links (password, expiry, revoke, read-only guests), permanent redaction (history purged), AES-256 password-protected export, activity feeds, per-user rate limits, audit events | ✅ |
+| 8–10 | See spec §16 | — |
 
 ## Realtime protocol (Phase 5)
 
@@ -116,4 +117,10 @@ Job-starting POSTs accept `Idempotency-Key`. Page numbers in page-op bodies are 
 | POST | `/api/v1/documents/merge` · `/{id}/split` · `/{id}/pages/extract` | new documents → 202 |
 | POST | `/api/v1/documents/{id}/export` (or `GET …/download?flatten=true`) | export with annotations → 202 |
 | GET | `/api/v1/jobs/{id}/download` | presigned URL of a finished export |
+| GET · POST · PATCH · DELETE | `/api/v1/documents/{id}/access` · `/permissions` · `/permissions/{pid}` | who has access · share by email · change role · remove |
+| POST · DELETE | `/api/v1/documents/{id}/share-links` · `/share-links/{lid}` | create (token shown once) · revoke |
+| POST | `/api/v1/share/info` · `/api/v1/share/open` | inspect / open a link (token in the body) |
+| GET | `/api/v1/share/session/document` · `view` · `annotations` · `threads` | guest reads (`X-Share-Token`) |
+| POST | `/api/v1/documents/{id}/redact` | apply redactions permanently → 202 |
+| GET | `/api/v1/documents/{id}/activity` · `/api/v1/workspaces/{id}/activity` | activity feed · audit trail |
 | GET | `/api/v1/openapi.json` | the contract the frontend generates types from |

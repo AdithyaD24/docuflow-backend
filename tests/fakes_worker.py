@@ -64,6 +64,12 @@ class FakeWorkerStorage:
     def put_png(self, key: str, data: bytes) -> None:
         self.objects[key] = data
 
+    def delete_prefix(self, prefix: str) -> int:
+        gone = [k for k in self.objects if k.startswith(prefix)]
+        for k in gone:
+            del self.objects[k]
+        return len(gone)
+
     def delete_object(self, key: str) -> None:
         self.objects.pop(key, None)
 

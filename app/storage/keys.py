@@ -43,8 +43,12 @@ def thumbnail_key(
     return f"{document_prefix(workspace_id, document_id)}v/{version_number}/thumbs/{page_index}.png"
 
 
+def export_prefix(workspace_id: uuid.UUID, document_id: uuid.UUID) -> str:
+    return f"{_ws(workspace_id)}/exports/{document_id}/"
+
+
 def export_key(workspace_id: uuid.UUID, document_id: uuid.UUID, job_id: uuid.UUID) -> str:
-    return f"{_ws(workspace_id)}/exports/{document_id}/{job_id}.pdf"
+    return f"{export_prefix(workspace_id, document_id)}{job_id}.pdf"
 
 
 def signature_key(user_id: uuid.UUID) -> str:

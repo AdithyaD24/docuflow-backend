@@ -24,6 +24,7 @@ from app.api.v1 import (
     notifications,
     page_ops,
     realtime,
+    sharing,
     users,
     workspaces,
 )
@@ -34,6 +35,7 @@ api_router.include_router(auth.router)
 api_router.include_router(users.router)
 api_router.include_router(workspaces.router)
 api_router.include_router(folders.router)
+api_router.include_router(sharing.router)
 api_router.include_router(page_ops.router)  # before documents: POST /documents/merge
 api_router.include_router(documents.router)
 api_router.include_router(jobs.router)

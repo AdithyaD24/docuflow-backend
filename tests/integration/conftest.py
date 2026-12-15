@@ -22,6 +22,7 @@ from app.core.config import Settings
 from app.core.ratelimit import SlidingWindowRateLimiter
 from app.db.session import get_async_engine, get_async_sessionmaker
 from app.models import Base
+from app.repositories.sharing import SharingRepository
 from app.repositories.sql import (
     SqlRefreshTokenRepository,
     SqlUnitOfWork,
@@ -82,6 +83,7 @@ async def sql_api(
             refresh_tokens=SqlRefreshTokenRepository(session),
             workspaces=SqlWorkspaceRepository(session),
             mailer=mailer,
+            invitations=SharingRepository(session),
         )
 
     redis = FakeAsyncRedis(decode_responses=True)
