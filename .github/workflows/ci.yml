@@ -188,7 +188,8 @@ jobs:
           curl -fsS -H "Authorization: Bearer $METRICS_TOKEN" localhost:8000/metrics > metrics.txt
           grep -E '^docuflow_' metrics.txt | grep -v _bucket | head -60
           fail() { echo "::error::$1 :: $(grep -E '^docuflow_(jobs_total|metrics_redis_up|queue_depth)' metrics.txt | tr '\n' ' ' | cut -c1-900)"; exit 1; }
-          grep -q 'route="/api/v1/documents/{document_id}/annotations"' metrics.txt || fail "no annotation route label"
+          grep -q 'route="/api/v1/documents/{document_id}/annotations"' metrics.txt \
+            || { echo "::error::no annotation route label :: $(grep -E '^docuflow_http_requests_total' metrics.txt | tr '\n' ' ' | cut -c1-1500)"; exit 1; }
           grep -qE '^docuflow_jobs_total\{.*state="SUCCESS"' metrics.txt || fail "no successful jobs recorded"
           code=$(curl -s -o /dev/null -w '%{http_code}' localhost:8000/metrics)
           [ "$code" = 404 ] || fail "unauthenticated /metrics answered $code"
