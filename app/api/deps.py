@@ -9,12 +9,14 @@ from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.ai_quota import AIQuota
 from app.core.config import Settings, get_settings
 from app.core.errors import RateLimitedError, UnauthorizedError
 from app.core.ratelimit import SlidingWindowRateLimiter
 from app.core.redis import get_redis
 from app.db.session import get_db_session
 from app.models import User
+from app.repositories.ai import AIRepository
 from app.repositories.annotations import AnnotationRepository
 from app.repositories.documents import DocumentRepository
 from app.repositories.fill_sign import FormRepository, SearchRepository, SignatureRepository
@@ -27,6 +29,7 @@ from app.repositories.sql import (
     SqlWorkspaceRepository,
 )
 from app.schemas.pagination import DEFAULT_LIMIT, MAX_LIMIT
+from app.services.ai import AIService
 from app.services.annotations import AnnotationService
 from app.services.auth import AuthService, ClientInfo
 from app.services.documents import DocumentService
@@ -34,8 +37,10 @@ from app.services.fill_sign import FormsService, SearchService, SignatureService
 from app.services.folders import FolderService
 from app.services.gateways import (
     CeleryJobDispatcher,
+    ChatStreamReader,
     EventPublisher,
     JobDispatcher,
+    RedisChatStreamReader,
     RedisEventPublisher,
     S3UploadStorage,
     UploadStorage,
@@ -189,6 +194,36 @@ def get_search_service(session: DBSession) -> SearchService:
     return SearchService(repo=SearchRepository(session))
 
 
+def get_ai_quota(settings: SettingsDep) -> AIQuota:
+    return AIQuota(
+        get_redis(),
+        user_limit=settings.ai_monthly_tokens_per_user,
+        workspace_limit=settings.ai_monthly_tokens_per_workspace,
+    )
+
+
+def get_chat_stream() -> ChatStreamReader:
+    return RedisChatStreamReader()
+
+
+def get_ai_service(
+    session: DBSession,
+    settings: SettingsDep,
+    dispatcher: Annotated[JobDispatcher, Depends(get_dispatcher)],
+    quota: Annotated[AIQuota, Depends(get_ai_quota)],
+) -> AIService:
+    return AIService(
+        settings=settings,
+        ai=AIRepository(session),
+        documents=DocumentRepository(session),
+        uow=SqlUnitOfWork(session),
+        dispatcher=dispatcher,
+        quota=quota,
+    )
+
+
+AIServiceDep = Annotated[AIService, Depends(get_ai_service)]
+ChatStreamDep = Annotated[ChatStreamReader, Depends(get_chat_stream)]
 AnnotationServiceDep = Annotated[AnnotationService, Depends(get_annotation_service)]
 FormsServiceDep = Annotated[FormsService, Depends(get_forms_service)]
 SignatureServiceDep = Annotated[SignatureService, Depends(get_signature_service)]
@@ -290,6 +325,7 @@ async def _hit(limiter: SlidingWindowRateLimiter, key: str, limit: int) -> None:
 JobRateLimit = Depends(user_rate_limit("jobs", "job_rate_limit_per_minute"))
 WriteRateLimit = Depends(user_rate_limit("writes", "write_rate_limit_per_minute"))
 ShareLinkRateLimit = Depends(rate_limit("share-link", "share_link_rate_limit_per_minute"))
+AIRateLimit = Depends(user_rate_limit("ai", "ai_rate_limit_per_minute"))
 
 
 def pagination_limit(limit: int = DEFAULT_LIMIT) -> int:

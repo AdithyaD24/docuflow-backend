@@ -110,14 +110,30 @@ class Settings(BaseSettings):
 
     # ---------------------------------------------------------------- AI (spec §10)
     ai_enabled: bool = False
-    ai_provider: Literal["anthropic", "openai"] = "anthropic"
-    ai_chat_model: str = ""
-    ai_embedding_provider: Literal["voyage", "openai"] = "voyage"
-    ai_embedding_model: str = ""
+    # "fake" answers from the document text without any API (local demos and tests only).
+    ai_provider: Literal["anthropic", "openai", "fake"] = "anthropic"
+    ai_chat_model: str = "claude-opus-5-5"
+    # Thinking depth for every AI call: low | medium | high | xhigh | max.
+    ai_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
+    # Anthropic server-side refusal fallback ("default" lets the API pick); empty disables.
+    ai_refusal_fallback: Literal["default", ""] = "default"
+    ai_max_output_tokens: int = 16000
+    # Documents up to this size go to the model whole; larger ones through retrieval.
+    ai_context_token_budget: int = 150_000
+    ai_retrieval_top_k: int = 8
+    ai_chunk_tokens: int = 800
+    ai_chunk_overlap_tokens: int = 100
+    ai_embedding_provider: Literal["voyage", "openai", "none"] = "voyage"
+    ai_embedding_model: str = "voyage-3.5"
     # Fixed at migration time: changing it requires a new Alembic migration.
     ai_embedding_dim: int = 1024
     anthropic_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
+    voyage_api_key: SecretStr | None = None
+    # Monthly token quotas (input + output) and a per-user request rate (spec §10).
+    ai_monthly_tokens_per_user: int = 2_000_000
+    ai_monthly_tokens_per_workspace: int = 20_000_000
+    ai_rate_limit_per_minute: int = 20
 
     # ---------------------------------------------------------------- observability
     sentry_dsn: str | None = None
@@ -141,6 +157,8 @@ class Settings(BaseSettings):
             )
         if self.is_production and not self.clamav_enabled:
             raise ValueError("CLAMAV_ENABLED=false is not allowed in staging/production")
+        if self.is_production and self.ai_provider == "fake":
+            raise ValueError("AI_PROVIDER=fake is not allowed in staging/production")
         return self
 
     @property
@@ -160,7 +178,17 @@ class Settings(BaseSettings):
         """AI features degrade gracefully when disabled or unconfigured (spec §10)."""
         if not self.ai_enabled:
             return False
+        if self.ai_provider == "fake":
+            return True
         key = self.anthropic_api_key if self.ai_provider == "anthropic" else self.openai_api_key
+        return key is not None and bool(key.get_secret_value())
+
+    @property
+    def embeddings_available(self) -> bool:
+        """Without embeddings, retrieval falls back to full-text ranking only."""
+        if self.ai_embedding_provider == "none" or self.ai_provider == "fake":
+            return False
+        key = self.voyage_api_key if self.ai_embedding_provider == "voyage" else self.openai_api_key
         return key is not None and bool(key.get_secret_value())
 
 

@@ -4,6 +4,7 @@ dispatch and realtime events recorded instead of sent."""
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,8 @@ from tests.conftest import PASSWORD
 class RecordingDispatcher:
     enqueued: list[uuid.UUID] = field(default_factory=list)
     revoked: list[str] = field(default_factory=list)
+    questions: list[uuid.UUID] = field(default_factory=list)
+    on_question: Callable[[uuid.UUID], None] | None = None
 
     def enqueue_ingest(self, job_id: uuid.UUID) -> str:
         self.enqueued.append(job_id)
@@ -36,6 +39,16 @@ class RecordingDispatcher:
     def enqueue_ocr(self, job_id: uuid.UUID) -> str:
         self.enqueued.append(job_id)
         return f"task-{job_id}"
+
+    def enqueue_ai(self, job_id: uuid.UUID) -> str:
+        self.enqueued.append(job_id)
+        return f"task-{job_id}"
+
+    def enqueue_question(self, message_id: uuid.UUID) -> str:
+        self.questions.append(message_id)
+        if self.on_question is not None:
+            self.on_question(message_id)  # answer at once, like a worker would
+        return f"task-{message_id}"
 
     def revoke(self, celery_task_id: str) -> None:
         self.revoked.append(celery_task_id)

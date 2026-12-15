@@ -86,6 +86,7 @@ class JobType(StrEnum):
     AI_INDEX = "ai_index"
     AI_SUMMARIZE = "ai_summarize"
     AI_EXTRACT = "ai_extract"
+    AI_REDACTION = "ai_redaction"  # PII → redaction suggestions
 
 
 VERSION_JOB_TYPES = frozenset(

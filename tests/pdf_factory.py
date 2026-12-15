@@ -22,6 +22,18 @@ def text_pdf(path: Path, pages: int = 3, *, rotate_last: int = 0) -> Path:
     return path
 
 
+def pages_pdf(path: Path, pages: list[list[str]]) -> Path:
+    """One page per entry, one text line per string (for AI retrieval and PII tests)."""
+    doc = pymupdf.open()
+    for lines in pages:
+        page = doc.new_page(width=612, height=792)
+        for n, line in enumerate(lines):
+            page.insert_text((72, 72 + 18 * n), line, fontsize=11)
+    doc.save(path)
+    doc.close()
+    return path
+
+
 def image_only_pdf(path: Path, pages: int = 2) -> Path:
     """Looks like a scan: a raster image per page and no text layer."""
     doc = pymupdf.open()

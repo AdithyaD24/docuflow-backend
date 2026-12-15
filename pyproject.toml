@@ -28,6 +28,7 @@ dependencies = [
     "pikepdf>=9.4",
     "defusedxml>=0.7.1",
     "ocrmypdf>=16.10",
+    "anthropic>=1.0",
 ]
 
 [dependency-groups]

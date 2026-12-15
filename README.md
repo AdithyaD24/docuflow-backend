@@ -22,7 +22,8 @@ Redis 7 · Celery 5 · S3 (RustFS locally) · ClamAV · PyMuPDF · pikepdf/qpdf 
 | 6 | Page operations as versioned jobs (organize/rotate/reorder/delete/insert/compress/restore), merge/split/extract into new documents, annotations migrated across versions, export with native or flattened annotations, idempotency keys | ✅ |
 | 7 | Sharing by email with roles (invitations claimed on email verification), share links (password, expiry, revoke, read-only guests), permanent redaction (history purged), AES-256 password-protected export, activity feeds, per-user rate limits, audit events | ✅ |
 | 8 | AcroForm fields read by the worker per version, form values saved per document and written into exports (baked when flattening), saved drawn/typed signatures placed as vector annotations and burned into exports, OCR (ocrmypdf + Tesseract, automatic for scans) as a versioned job, global search over names (trigram) and page text (FTS) with snippets and highlight offsets, filtered by permission in SQL | ✅ |
-| 9–10 | See spec §16 | — |
+| 9 | AI behind a feature flag (the app works with it off): provider layer (Anthropic Claude by default, a fake for tests/demos), lazy page-aware indexing with optional Voyage embeddings, hybrid retrieval (FTS + pgvector, RRF), summaries and field extraction cached per version + prompt, chat answers streamed over SSE with grounded page citations, PII redaction suggestions located on the page for review, monthly token quotas and per-user rate limits | ✅ |
+| 10 | See spec §16 | — |
 
 ## Realtime protocol (Phase 5)
 
@@ -128,4 +129,8 @@ Job-starting POSTs accept `Idempotency-Key`. Page numbers in page-op bodies are 
 | GET · POST · DELETE | `/api/v1/signatures` · `/signatures/{sid}` | my saved signatures (drawn / typed) |
 | POST | `/api/v1/documents/{id}/ocr` | make a scan searchable (new version, `ocr` queue) → 202 |
 | GET | `/api/v1/search?q=&workspace_id=` | names + page text with snippets and highlight offsets |
+| GET | `/api/v1/ai/status` | AI on/off, model, my monthly token use |
+| POST | `/api/v1/documents/{id}/ai/summary` · `extract` · `redaction-suggestions` | AI jobs (cached per version) → 202 `{job_id, cached}` |
+| GET · POST | `/api/v1/documents/{id}/ai/conversations` | my chats about a document · start one |
+| GET · POST · DELETE | `/api/v1/ai/conversations/{cid}/messages` · `/ai/conversations/{cid}` | messages · ask (answer streams as SSE with citations) · delete |
 | GET | `/api/v1/openapi.json` | the contract the frontend generates types from |

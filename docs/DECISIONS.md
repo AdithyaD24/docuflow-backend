@@ -633,3 +633,85 @@ whole office. Over the limit, requests get 429 with `Retry-After`.
   in results, so the client can't render an injected tag.
 - **Permissions:** results are filtered by `accessible_documents()` inside the SQL (spec §13).
   Scoping the search to a workspace requires membership; anything else gets 404.
+
+### D-066 AI indexing is lazy; chunks never span pages
+- **When:** an index (`doc_chunks`) is built the first time an AI feature touches a version,
+  inside that job. It is not built at ingest. Most documents are never sent to AI, and nothing
+  is spent while AI is off. Every new version, including after OCR, simply indexes on first
+  use. A transaction-scoped advisory lock per version stops two jobs from chunking the same
+  version at once.
+- **Chunks:** about 800 tokens with 100 tokens of overlap, estimated at 4 characters per
+  token. A chunk always stays within one page, so a citation to a chunk is a citation to
+  exactly one page, the one the viewer jumps to. Spec §10 allows page ranges; single pages
+  make citations exact.
+- **Embeddings:** Voyage (`voyage-3.5`, 1024 dimensions, matching the pgvector column) when
+  `VOYAGE_API_KEY` is set. Without a key, retrieval uses full-text ranking only. Chunks that
+  were stored without vectors get embedded later, once a key exists.
+- **Retrieval:** a document that fits `AI_CONTEXT_TOKEN_BUDGET` (150k by default) goes to the
+  model whole, with nothing left out. A larger document is ranked two ways: by Postgres FTS
+  (an OR of the question's words, through the GIN expression index from migration 0006) and
+  by pgvector cosine similarity. The two rankings are merged with Reciprocal Rank Fusion
+  (k = 60), and the top 8 chunks are sent in reading order. Extraction and PII detection walk
+  a large document in budget-sized windows. A summary uses the first window and marks the
+  result `truncated`.
+
+### D-067 Providers: Anthropic Claude by default, OpenAI slot not implemented
+- **Model:** the default is `claude-opus-5-5`, with `AI_EFFORT=medium`. Model and effort come
+  from env (spec §10). Every call streams and reads the final message, so long documents
+  never hit HTTP timeouts.
+- **Citations:** these are Claude's own. Sources go in as a custom-content `document` block
+  (one text block per chunk, with citations enabled), and the answer cites
+  `content_block_location` indexes. The worker maps those indexes to chunk and page. The model
+  never types a page number, so a page number can't be made up.
+- **Structured output:** extraction and PII detection use `output_config.format` with a
+  strict JSON schema. That can't be combined with citations, so those prompts label each
+  block with its page instead. The model's output is still checked: pages outside the
+  document are dropped, only the requested fields are kept, and PII must actually be found
+  on its page.
+- **Prompt caching:** the document block comes first and is marked cacheable, so follow-up
+  chat questions about a whole document read it from the cache.
+- **Refusals:** `stop_reason: refusal` is reported, never raised. The server-side fallback
+  (`AI_REFUSAL_FALLBACK=default`) is on by default and can be turned off.
+- **OpenAI:** spec §10 lists it as optional. `AI_PROVIDER=openai` fails with a clear error
+  rather than being half-built. The provider protocol in `app/ai/providers/base.py` is what
+  an implementation must satisfy.
+- **Fake provider:** `AI_PROVIDER=fake` answers from the document text deterministically.
+  It drives the tests and local demos without a key, and config refuses it in staging and
+  production.
+
+### D-068 Chat streams worker → Redis Stream → SSE
+- **Conflict:** CLAUDE.md says "never call LLMs in the request path", and spec §7 wants chat
+  answers streamed over SSE.
+- **Resolution:** the POST stores the question, queues `answer_question` on the `ai` queue,
+  and returns a `text/event-stream`. The worker appends `status`, `delta`, `done` and `error`
+  events to the Redis Stream `ai:chat:<question id>`, which expires after 10 minutes. The API
+  only relays that stream, reading it from the beginning, so it doesn't matter which side
+  starts first. The API sends `: ping` keep-alives and gives up after 5 minutes.
+- **Durability:** the answer is stored in `ai_messages` whatever happens to the connection.
+  Its citations are `[{page, chunk_id, snippet, spans}]`, where `spans` are the answer's
+  character ranges each citation supports. A client that loses the stream lists the
+  messages.
+- **Retries:** chat tasks don't retry, because a person is waiting. The task is not
+  `acks_late`, so a worker crash never answers the same question twice. A question left
+  unanswered blocks a new question for at most 5 minutes.
+
+### D-069 AI caching, quotas and permissions
+- **Caching:** summary, extraction and suggestion jobs are cached by a hash of version id,
+  prompt version and request. An identical request reuses the queued, running or finished
+  job (`cached: true`) and spends no tokens. Any reader of the document may reuse it, since
+  the result only restates the document.
+- **Quotas:** monthly Redis counters per user (2M tokens) and per workspace (20M). The API
+  checks them before queuing work, and the worker adds the real usage. A request may finish
+  slightly over the limit. Exact counts per message are in `ai_messages`. Quotas fail open
+  when Redis is down, the same as rate limits.
+- **Rate limit:** 20 AI requests per user per minute, and the `ai` queue is rate-limited
+  per worker.
+- **Permissions:** summary, extraction and chat need read access. Redaction suggestions need
+  the redact permission (editor or above), because they lead to redactions. Chats are
+  private to their author and disappear when access to the document is lost.
+- **Scanned documents:** a scan gets 409 `document_needs_ocr` until OCR has given it text
+  (spec §10).
+- **Suggestions:** redaction suggestions come back as page rectangles for review. Nothing is
+  annotated or redacted automatically (spec §10).
+- **Activity:** AI jobs appear in the document's activity feed. Chat questions don't, so
+  collaborators never see what someone asked.

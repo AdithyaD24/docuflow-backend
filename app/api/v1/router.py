@@ -7,15 +7,15 @@ Phase 5: realtime ticket, notifications  ✅
 Phase 6: page operations, versions  ✅
 Phase 7: permissions, share links, activity  ✅
 Phase 8: search, signatures, forms, OCR  ✅
-Phase 9: ai
+Phase 9: AI (summary, extraction, redaction suggestions, chat over SSE)  ✅
 """
 
 from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api.v1 import annotations as annotations_api
 from app.api.v1 import (
+    ai,
     auth,
     documents,
     fill_sign,
@@ -29,6 +29,7 @@ from app.api.v1 import (
     users,
     workspaces,
 )
+from app.api.v1 import annotations as annotations_api
 
 api_router = APIRouter()
 api_router.include_router(meta.router)
@@ -46,3 +47,4 @@ api_router.include_router(annotations_api.router)
 api_router.include_router(annotations_api.comments_router)
 api_router.include_router(notifications.router)
 api_router.include_router(realtime.router)
+api_router.include_router(ai.router)

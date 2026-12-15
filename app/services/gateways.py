@@ -5,7 +5,9 @@ Real implementations wrap boto3 (sync, run in a worker thread) and Celery; tests
 
 from __future__ import annotations
 
+import json
 import uuid
+from collections.abc import AsyncIterator
 from typing import Any, Protocol
 
 import anyio
@@ -37,6 +39,8 @@ class JobDispatcher(Protocol):
     def enqueue_ingest(self, job_id: uuid.UUID) -> str: ...
     def enqueue_pdf_op(self, job_id: uuid.UUID) -> str: ...
     def enqueue_ocr(self, job_id: uuid.UUID) -> str: ...
+    def enqueue_ai(self, job_id: uuid.UUID) -> str: ...
+    def enqueue_question(self, message_id: uuid.UUID) -> str: ...
     def revoke(self, celery_task_id: str) -> None: ...
 
 
@@ -68,6 +72,8 @@ class S3UploadStorage:
 INGEST_TASK = "app.worker.tasks.ingest.ingest_document"
 PDF_OP_TASK = "app.worker.tasks.pdf_ops.run_pdf_op"
 OCR_TASK = "app.worker.tasks.ocr.run_ocr"
+AI_JOB_TASK = "app.worker.tasks.ai.run_ai_job"
+AI_QUESTION_TASK = "app.worker.tasks.ai.answer_question"
 
 
 class CeleryJobDispatcher:
@@ -89,6 +95,18 @@ class CeleryJobDispatcher:
         from app.worker.celery_app import celery_app  # noqa: PLC0415
 
         result = celery_app.send_task(OCR_TASK, args=(str(job_id),), queue="ocr")
+        return str(result.id)
+
+    def enqueue_ai(self, job_id: uuid.UUID) -> str:
+        from app.worker.celery_app import celery_app  # noqa: PLC0415
+
+        result = celery_app.send_task(AI_JOB_TASK, args=(str(job_id),), queue="ai")
+        return str(result.id)
+
+    def enqueue_question(self, message_id: uuid.UUID) -> str:
+        from app.worker.celery_app import celery_app  # noqa: PLC0415
+
+        result = celery_app.send_task(AI_QUESTION_TASK, args=(str(message_id),), queue="ai")
         return str(result.id)
 
     def revoke(self, celery_task_id: str) -> None:
@@ -117,3 +135,51 @@ class RedisEventPublisher:
             # Best effort: clients resync with `?since=` on reconnect, so a lost event must
             # never fail a request that has already committed.
             log.warning("event_publish_failed", event_type=event_type)
+
+
+class ChatStreamReader(Protocol):
+    """Reads one chat answer's events (written by the `ai` worker, backend D-068)."""
+
+    def events(
+        self, message_id: uuid.UUID, *, max_wait: float
+    ) -> AsyncIterator[tuple[str, dict[str, Any]]]: ...
+
+
+class RedisChatStreamReader:
+    """Follows the Redis Stream `ai:chat:<message id>` from its start until `done`/`error`.
+
+    Yields `("ping", {})` while waiting, so the SSE response can send keep-alives, and a
+    synthetic `error` if nothing finishes within `max_wait` seconds.
+    """
+
+    BLOCK_MS = 15_000
+
+    async def events(
+        self, message_id: uuid.UUID, *, max_wait: float
+    ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
+        redis = get_redis()
+        key = f"ai:chat:{message_id}"
+        last = "0-0"
+        deadline = anyio.current_time() + max_wait
+        while anyio.current_time() < deadline:
+            try:
+                raw: Any = await redis.xread({key: last}, count=100, block=self.BLOCK_MS)
+                batch: list[tuple[str, list[tuple[str, dict[str, str]]]]] = raw or []
+            except RedisError:
+                yield "error", {"code": "ai_stream_unavailable", "detail": "Streaming failed"}
+                return
+            if not batch:
+                yield "ping", {}
+                continue
+            for _, entries in batch:
+                for entry_id, fields in entries:
+                    last = entry_id
+                    event = str(fields.get("event", "message"))
+                    try:
+                        data = json.loads(fields.get("data") or "{}")
+                    except ValueError:
+                        data = {}
+                    yield event, data
+                    if event in ("done", "error"):
+                        return
+        yield "error", {"code": "ai_timeout", "detail": "The answer took too long"}
