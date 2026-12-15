@@ -737,7 +737,9 @@ whole office. Over the limit, requests get 429 with `Retry-After`.
   and no worker HTTP port. A Redis outage shows up as `docuflow_metrics_redis_up 0`, not as
   a failed scrape.
 - **API processes:** gunicorn workers are aggregated with prometheus_client's multiprocess
-  mode (`infra/docker/gunicorn.conf.py`).
+  mode (`infra/docker/gunicorn.conf.py`). The config sets `PROMETHEUS_MULTIPROC_DIR` before
+  anything imports prometheus_client, because the library chooses its value store at import
+  time. CI's metrics check caught a version that imported it first.
 - **S3 settings:** in AWS the tasks use their IAM role and real S3. Empty
   `S3_ENDPOINT_URL` / `S3_ACCESS_KEY_ID` / … values now mean "unset", where before they
   stayed as empty strings and boto failed.

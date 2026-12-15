@@ -8,8 +8,8 @@ The directory is emptied when the master starts, as the client library requires.
 import os
 import shutil
 
-from prometheus_client import multiprocess
-
+# Must be set before anything imports prometheus_client: the library picks its
+# single- or multi-process value store once, at import time.
 _dir = os.environ.setdefault("PROMETHEUS_MULTIPROC_DIR", "/tmp/prometheus")  # noqa: S108
 shutil.rmtree(_dir, ignore_errors=True)
 os.makedirs(_dir, exist_ok=True)
@@ -24,4 +24,6 @@ accesslog = "-"
 
 
 def child_exit(_server: object, worker: object) -> None:
+    from prometheus_client import multiprocess  # noqa: PLC0415 — after the env var is set
+
     multiprocess.mark_process_dead(worker.pid)  # type: ignore[attr-defined]
