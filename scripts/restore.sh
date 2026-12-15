@@ -12,6 +12,15 @@ dump="${1:?usage: restore.sh DUMP_FILE TARGET_DATABASE_URL}"
 url="${2:?usage: restore.sh DUMP_FILE TARGET_DATABASE_URL}"
 url="${url/postgresql+psycopg:/postgresql:}"
 
+# Client and server must share a major version: a newer pg_dump writes settings (for example
+# transaction_timeout in 17) that an older server rejects on restore.
+server_major=$(psql "$url" -Atc "select current_setting('server_version_num')::int / 10000")
+client_major=$(pg_restore --version | grep -oE '[0-9]+' | head -1)
+if [[ "$server_major" != "$client_major" ]]; then
+  echo "pg_restore is version $client_major but the server is $server_major; use matching client tools" >&2
+  exit 1
+fi
+
 if [[ -f "$dump.sha256" ]]; then
   [[ "$(sha256sum "$dump" | awk '{print $1}')" == "$(cat "$dump.sha256")" ]] \
     || { echo "checksum mismatch: $dump" >&2; exit 1; }

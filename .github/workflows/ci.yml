@@ -197,11 +197,19 @@ jobs:
         env:
           PGPASSWORD: docuflow
         run: |
-          scripts/backup.sh "$DATABASE_URL" ci.dump
-          psql -h localhost -U docuflow -d docuflow -c "create database docuflow_restore"
-          scripts/restore.sh ci.dump postgresql://docuflow:docuflow@localhost:5432/docuflow_restore
-          uv run python scripts/compare_databases.py "$DATABASE_URL" \
-            postgresql://docuflow:docuflow@localhost:5432/docuflow_restore
+          # Use the server's own Postgres 16 client tools; the runner's may be newer.
+          mkdir -p pgbin
+          for tool in pg_dump pg_restore psql; do
+            printf '#!/bin/sh\nexec docker run --rm -i --network host -v "$PWD:$PWD" -w "$PWD" -e PGPASSWORD pgvector/pgvector:pg16 %s "$@"\n' "$tool" > "pgbin/$tool"
+            chmod +x "pgbin/$tool"
+          done
+          export PATH="$PWD/pgbin:$PATH"
+          restored=postgresql://docuflow:docuflow@localhost:5432/docuflow_restore
+          step() { local name="$1"; shift; "$@" > step.log 2>&1 || { cat step.log; echo "::error::$name failed: $(tail -n 4 step.log | tr '\n' ' ' | cut -c1-600)"; exit 1; }; cat step.log; }
+          step backup scripts/backup.sh "$DATABASE_URL" ci.dump
+          step "create database" psql -h localhost -U docuflow -d docuflow -c "create database docuflow_restore"
+          step restore scripts/restore.sh ci.dump "$restored"
+          step compare uv run python scripts/compare_databases.py "$DATABASE_URL" "$restored"
       - name: Logs
         if: always()
         run: |

@@ -13,6 +13,15 @@ url="${1:?usage: backup.sh DATABASE_URL [OUT_FILE]}"
 url="${url/postgresql+psycopg:/postgresql:}"  # accept the app's SQLAlchemy URL as-is
 out="${2:-docuflow-$(date -u +%Y%m%dT%H%M%SZ).dump}"
 
+# Client and server must share a major version: a newer pg_dump writes settings (for example
+# transaction_timeout in 17) that an older server rejects on restore.
+server_major=$(psql "$url" -Atc "select current_setting('server_version_num')::int / 10000")
+client_major=$(pg_dump --version | grep -oE '[0-9]+' | head -1)
+if [[ "$server_major" != "$client_major" ]]; then
+  echo "pg_dump is version $client_major but the server is $server_major; use matching client tools" >&2
+  exit 1
+fi
+
 pg_dump --format=custom --compress=6 --no-owner --no-privileges --file="$out" "$url"
 sha256sum "$out" | awk '{print $1}' > "$out.sha256"
 echo "backup: $out ($(du -h "$out" | cut -f1), sha256 $(cat "$out.sha256"))"
