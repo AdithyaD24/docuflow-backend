@@ -22,7 +22,10 @@ FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
 # wheels. `apt-get upgrade` pulls Debian security fixes newer than the base image (D-037).
 # curl is only for the HEALTHCHECK. Tesseract + Ghostscript serve ocrmypdf on the `ocr` queue
 # (Phase 8); more languages: add tesseract-ocr-<code> packages.
-RUN apt-get update \
+# APT_REFRESH (CI passes today's date) invalidates this layer's build cache daily, otherwise a
+# cached layer would keep shipping packages that Debian has since fixed.
+ARG APT_REFRESH=0
+RUN echo "apt refresh: ${APT_REFRESH}" && apt-get update \
     && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends curl tesseract-ocr tesseract-ocr-eng ghostscript \
     && rm -rf /var/lib/apt/lists/*

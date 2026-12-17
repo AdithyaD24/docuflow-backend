@@ -844,3 +844,12 @@ whole office. Over the limit, requests get 429 with `Retry-After`.
   per dependency.
 - **AWS stays:** the Terraform/ECS pipeline (D-074) is still there, renamed `Deploy (AWS)`.
   Both skip themselves until they are configured.
+
+## D-078: Rebuild the OS-package layer daily
+- **Why:** the image scan failed on CVE-2026-150246 (shadow: `passwd`, `login`). Debian had
+  already shipped the fix in bookworm-security (DLA-4990-1), and the Dockerfile runs
+  `apt-get upgrade` (D-037). But the GitHub Actions build cache kept reusing an older layer,
+  so the fix never reached the image.
+- **How:** the runtime stage takes `ARG APT_REFRESH`, and every image build (CI, Deploy
+  (Oracle), Deploy (AWS)) passes the current UTC date. The apt layer is rebuilt at most once a
+  day; the rest of the cache is unaffected.

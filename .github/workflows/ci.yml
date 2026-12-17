@@ -106,11 +106,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
+      - name: Daily cache key for Debian security updates
+        id: day
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
           context: .
           file: infra/docker/backend.Dockerfile
           tags: docuflow-backend:ci
+          build-args: APT_REFRESH=${{ steps.day.outputs.day }}
           load: true
           cache-from: type=gha
           cache-to: type=gha,mode=max

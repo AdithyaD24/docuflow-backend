@@ -63,10 +63,14 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Daily cache key for Debian security updates
+        id: day
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v6
         with:
           context: .
           file: infra/docker/backend.Dockerfile
+          build-args: APT_REFRESH=${{ steps.day.outputs.day }}
           platforms: linux/arm64
           push: true
           tags: |
