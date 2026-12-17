@@ -60,6 +60,10 @@ release() {  # image [git ref]
   if [[ -n "${2:-}" ]]; then git checkout -q --detach "$2" || return 1; fi
   if [[ -z "${SKIP_PULL:-}" ]]; then compose pull --quiet "${services[@]}" || return 1; fi
   compose up -d --no-build "${services[@]}" || return 1
+  # nginx resolves api/realtime once at startup; recreated containers get new IPs, so reload it.
+  if [[ "$component" == backend ]] && [[ -n "$(compose ps -q --status running web 2>/dev/null)" ]]; then
+    compose exec -T web nginx -s reload || true
+  fi
 }
 
 previous_image=$(get "$var")
